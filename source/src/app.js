@@ -129,8 +129,12 @@ function scanView() {
 
 /* ---------- time ---------- */
 function timeRow() {
-  const b = S.board, m = b.t0 ? Math.max(0, Math.round((Date.now() - b.t0) / 6e4)) : null, set = v => { b.t0 = v == null ? null : Date.now() - v * 6e4; b.t0Sure = v != null; changed(); };
-  return h('div', { class: 'time' }, h('div', {}, h('strong', {}, b.kind === 'hud' ? 'Photo taken' : 'Match loaded'), h('span', {}, m == null ? 'Not set' : m < 1 ? 'Just now' : `${m} min ago`)), h('div', { class: 'step' }, m == null ? h('button', { type: 'button', onclick: () => set(0) }, 'Set') : [h('button', { type: 'button', 'aria-label': 'Later', onclick: () => m > 0 ? set(m - 1) : null, disabled: m === 0 }, '−'), h('button', { type: 'button', 'aria-label': 'Earlier', onclick: () => set(m + 1) }, '+'), h('button', { type: 'button', onclick: () => set(null) }, 'Ignore')]));
+  const b = S.board, now = () => b.t0 ? Math.max(0, Math.round((Date.now() - b.t0) / 6e4)) : null;
+  const set = v => { b.t0 = v == null ? null : Date.now() - v * 6e4; b.t0Sure = v != null; b.touched = true; ign.checked = v == null; keep(); }; // changed in place: redrawing the page here would swallow the next tap
+  const num = h('input', { id: 'mins', type: 'text', inputmode: 'numeric', pattern: '[0-9]*', maxlength: 3, autocomplete: 'off', placeholder: '–', value: now() ?? '', onfocus: () => num.select(), onkeydown: e => { if (e.key === 'Enter') num.blur(); },
+    oninput: () => { const v = num.value.replace(/\D/g, ''); if (v !== num.value) num.value = v; set(v === '' ? null : Math.min(120, +v)); }, onblur: () => { num.value = now() ?? ''; } });
+  const ign = h('input', { type: 'checkbox', id: 'ign', checked: b.t0 == null, onchange: () => { set(ign.checked ? null : 0); num.value = now() ?? ''; } });
+  return h('div', { class: 'time' }, h('label', { for: 'mins' }, h('strong', {}, b.kind === 'hud' ? 'Photo taken' : 'Match loaded'), h('span', {}, 'Minutes ago')), h('div', { class: 'step' }, num, h('label', { class: 'ign' }, ign, 'Ignore')));
 }
 function editView() {
   const n = known(), input = h('input', { type: 'file', accept: 'image/*', id: 'file', onchange: e => { onPhoto(e.target.files[0]); e.target.value = ''; } });
@@ -151,7 +155,7 @@ function connect(then) {
   const step2 = async () => { err.hidden = true; box.replaceChildren(h('p', {}, 'Asking Twitch for a code…')); try { const b = await twitch.begin(); box.replaceChildren(h('p', {}, 'Approve this code on Twitch. LobbyLens asks for no permissions; it can only read public stream lists.'), h('p', { class: 'code' }, b.code), h('a', { class: 'btn main', href: b.url, target: '_blank', rel: 'noopener' }, 'Open Twitch'), h('p', { class: 'hint' }, 'Come back here afterwards; this page notices by itself. If the Twitch app opens instead of a web page, go to twitch.tv/activate in Safari and type the code.')); if (await b.wait(ctl.signal)) { d.close(); render(); then && then(); } } catch (e) { step1(); fail(e instanceof AuthError ? e.message : 'Could not reach Twitch. Check your connection.'); } };
   const d = sheet('Connect Twitch', box, () => ctl.abort()); twitch.clientId ? step2() : step1();
 }
-const VERSION = '1.5';
+const VERSION = '1.6';
 const me = () => upgrade(ls.get('ll.me', null)) || {}, mine = () => { const m = me(); return [m.region && REGIONS[m.region], m.rank].filter(Boolean).join(' · '); };
 /** Your region and rank. Both optional; clearing them brings back the plain order. */
 function about() {
