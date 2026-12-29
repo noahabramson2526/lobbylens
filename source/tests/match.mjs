@@ -1,36 +1,55 @@
+// Tests of the yes / no / open rules.
 import assert from 'assert';import {Track,Popularity,evaluate,scoreCheck} from '../src/match.js';
 const pop=new Popularity(30);const now=1e12;const T={teams:[[0,1,2,3,4],[10,11,12,13,14]],map:'Bind',t0:now,t0Sure:true};
-const ob=(l,r,score,sure=true)=>({left:l.map(a=>({agent:a,sure,score:.9})),right:r.map(a=>({agent:a,sure,score:.9})),score});
+// ob(left, right, score, {hidden:[l,r]}): places that are neither read nor hidden are dead
+const ob=(l,r,score=null,o={})=>{const h=o.hidden||[0,0],a=(x,p)=>({agent:x,sure:o.sure!==false&&!p,part:!!p,score:.9});const dead=[5-l.length-h[0],5-r.length-h[1]];return{left:l.map(x=>Array.isArray(x)?a(x[0],1):a(x)),right:r.map(x=>Array.isArray(x)?a(x[0],1):a(x)),score,hidden:h,dead,clean:!dead[0]&&!dead[1]}};
 const run=(obs,T2=T,map)=>{const t=new Track();obs.forEach(([o,dt])=>t.add(o,now+dt*1000));if(map)t.map=map;return evaluate(T2,t,pop)};
 let n=0;const ok=(c,m)=>{assert(c,m);n++};
-let r=run([[ob([0,1,2,3,4],[10,11,12,13,14],[0,0]),60]]);ok(r.status=='match'&&!r.swapped&&r.p>.9,'full');
-r=run([[ob([10,11,12,13,14],[0,1,2,3,4],[0,0]),60]]);ok(r.status=='match'&&r.swapped,'reversed teams');
-r=run([[ob([0,1,2],[10,11,12],[1,0]),150]]);ok(r.status=='match'&&r.matched==6,'six agents');
-r=run([[ob([0,1,2],[10,11],[1,0]),150]]);ok(r.status=='partial','five agents only');
-r=run([[ob([0,1,2,3,9],[10,11,12,13,14],[1,0]),150]]);ok(r.status=='conflict'&&r.near,'one conflicting agent');
-r=run([[ob([0,1,2,3],[10,11,12,13],[1,0]),150]],T,{name:'Haven',sure:true});ok(r.status=='conflict'&&r.conflict=='map','wrong map');
-r=run([[ob([0,1,2,3],[10,11,12,13],[1,0]),150]],T,{name:'Haven',sure:false});ok(r.status=='match','unsure map does not reject');
-r=run([[ob([0,1,2,3,4],[10,11,12,13,14],[8,5]),180]]);ok(r.status=='conflict'&&r.conflict=='ahead','impossible score');
-r=run([[ob([0,1,2,3,4],[10,11,12,13,14],[8,5]),1500]]);ok(r.status=='match','score plausible later');
-// dead agents: evidence accumulates over rounds
-r=run([[ob([0,1],[10],[1,0]),100],[ob([2,3],[11,12],[1,1]),200],[ob([4],[13],[2,1]),300]]);ok(r.matched==9&&r.status=='match','accumulate');
-// stream was still in an earlier match, then the new one starts
-r=run([[ob([5,6,7,8,9],[20,21,22,23,24],[12,9]),20],[ob([0,1,2,3,4],[10,11,12,13,14],[0,0]),120]]);ok(r.status=='match','previous match forgotten');
-// partially known photo
-const T3={...T,teams:[[0,1,2,3,null],[10,11,12,null,null]]};r=run([[ob([0,1,2,3,7],[10,11,12,20,21],[1,0]),150]],T3);ok(r.status=='match'&&r.matched==7,'unknown photo slots absorb');
-r=run([[ob([0,1,2,3,7],[10,11,12,20,21,22].slice(0,6),[1,0]),150]],T3);ok(r.status!='match','too many unknowns');
-// mid-game photo with score 5-3 (own-enemy); enemy streamer sees 3-5
-const T4={...T,score:[5,3]};r=run([[ob([10,11,12,13],[0,1,2,3],[4,6]),200]],T4);ok(r.status=='match'&&r.swapped,'mid-game swapped score');
-r=run([[ob([10,11,12,13],[0,1,2,3],[11,6]),100]],T4);ok(r.status=='conflict','mid-game impossible');
-// low-confidence contradiction lowers p but does not reject
-const o=ob([0,1,2,3],[10,11,12,13],[1,0]);o.left.push({agent:9,sure:false,score:.73});r=run([[o,150]]);const r0=run([[ob([0,1,2,3],[10,11,12,13],[1,0]),150]]);ok(r.status=='match'&&r.p<r0.p,'soft conflict');
-// doubtful photo readings may support a match but never rule one out
-const TD={...T,teams:[[9,1,2,3,4],[10,11,12,13,14]],sure:[[false,true,true,true,true],[true,true,true,true,true]]};const full=ob([0,1,2,3,4],[10,11,12,13,14],[0,0]);
-r=run([[full,60]],TD);ok(r.status=='match'&&r.matched==9,'wrong doubtful photo agent does not reject');
-const pd=r.p;r=run([[full,60]]);ok(r.p>pd,'but costs confidence');
-r=run([[full,60]],{...TD,sure:[[true,true,true,true,true],[true,true,true,true,true]]});ok(r.status=='conflict','wrong confirmed agent rejects');
-r=run([[ob([0,8,2,3,4],[10,11,12,13,14],[0,0]),60]],TD);ok(r.status=='conflict','one doubtful slot excuses only one agent');
-r=run([[ob([10,11,12,13,14],[0,1,2,3,4],[0,0]),60]],TD);ok(r.status=='match'&&r.swapped,'doubtful slot with reversed teams');
-r=run([[ob([0,1,2,3],[10,11,12,13],[1,0]),150]],{...T,mapSure:false},{name:'Haven',sure:true});ok(r.status=='match','doubtful photo map does not reject');
-const o2=ob([0,1,2,3,7],[10,11,12,13,14],[1,0]);o2.left.unshift({agent:9,sure:false,score:.73});r=run([[o2,150]],{...T,teams:[[0,1,2,3,null],[10,11,12,13,14]]});ok(r.status=='match'&&r.soft.length==1,'unknown slot takes the clear agent, not the misread');
-console.log(n,'logic tests passed; p(10 agents)=',run([[ob([0,1,2,3,4],[10,11,12,13,14],[0,0]),60]]).p.toFixed(3),'p(6)=',run([[ob([0,1,2],[10,11,12],[1,0]),150]]).p.toFixed(3));
+const L=[0,1,2,3,4],R=[10,11,12,13,14],ALL=ob(L,R,[0,0]);
+// --- yes: a look with nobody dead at which every visible agent agrees
+let r=run([[ALL,60]]);ok(r.status=='match'&&!r.swapped&&r.p>.9,'all ten');
+r=run([[ob(R,L,[0,0]),60]]);ok(r.status=='match'&&r.swapped,'reversed teams');
+r=run([[ob([0,1],R,null,{hidden:[3,0]}),60]]);ok(r.status=='match'&&r.matched==7&&r.full.n==7,'three covered: seven of seven visible is a yes');
+r=run([[ob([0,1,[2],[3],[4]],R),60]]);ok(r.status=='match'&&r.matched==10,'half-covered portraits support');
+r=run([[ob([0,1],[10,11,12],null,{hidden:[3,2]}),60]]);ok(r.status=='open','five visible are too few for a yes');
+r=run([[ob([0,1],[10,11,12],null,{hidden:[3,2]}),60],[ob([0,2],[10,11],[1,0]),200]]);ok(r.status=='match'&&r.matched==6,'a covered agent seen later completes the six');
+// --- no: any clearly read agent that is not on the board, in any phase
+r=run([[ob([0,1,2,3,9],R,[1,0]),150]]);ok(r.status=='conflict'&&r.near,'one contradicting agent');
+r=run([[ob([0],[20],[1,0]),150]]);ok(r.status=='conflict','two living players are enough for a no');
+r=run([[ob([20],[]),150]]);ok(r.status=='conflict','one living player is enough for a no');
+r=run([[ob([20,1],R,null,{hidden:[3,0]}),150]]);ok(r.status=='conflict','contradiction next to covered players');
+r=run([[ob([0,1,2,3,9],R,[1,0]),150],[ob([0,1,9],R,[1,0]),160]]);ok(r.status=='conflict'&&!r.near,'seen twice: no more second looks');
+r=run([[ALL,60],[ob([0,1],[10,25],[1,0]),200]]);ok(r.status=='conflict','a later contradiction overrides an earlier yes');
+r=run([[ob([10],[0,20],[1,0]),150]]);ok(r.status=='conflict','reversed teams still contradict');
+// --- open: somebody dead at every look
+r=run([[ob([0,1,2,3],R,[1,0]),150]]);ok(r.status=='open'&&r.matched==9,'nine of nine but one player is dead: not a yes');
+r=run([[ob([0,1],[10],[1,0]),100],[ob([2,3],[11,12],[1,1]),200],[ob([4],[13],[2,1]),300]]);ok(r.matched==9&&r.status=='open','many looks after deaths stay open');
+r=run([[ob([0,1],[10],[1,0]),100],[ob([2,3],[11,12],[1,1]),200],[ob(L,R,[2,1]),300]]);ok(r.status=='match'&&r.matched==10,'the next round start makes it a yes');
+r=run([[ob([0],[10]),150]]);ok(r.status=='open','one against one that fits stays open');
+r=run([[ob([0,1,2,3],R,[1,0]),100],[ob([1,2,3,4],[10,11],[1,1]),200]]);ok(r.status=='match'&&r.all&&r.matched==10,'all ten seen over several looks is a yes, even with somebody dead each time');
+{const l=[];for(let i=0;i<12;i++)l.push([ob([0,1,2],i%3?[10,11]:R,[i>>2,i>>3]),100+i*60]);r=run(l.slice(0,8));ok(r.status=='open','two places empty for a few rounds: still open');r=run(l);ok(r.status=='match'&&r.fullHit===8,'the same two places empty round after round count as covered')}
+r=run([]);ok(r.status=='none','nothing seen yet');
+// --- score, time and map move the confidence, never the verdict
+const base=run([[ob(L,R,[1,0]),150]]);
+r=run([[ob(L,R,[1,0]),150]],T,{name:'Haven',sure:true});ok(r.status=='match'&&r.mapFit===false&&r.p<base.p,'wrong map lowers confidence only');
+r=run([[ob([0,1,2,3],R,null,{hidden:[1,0]}),150]],T,{name:'Haven',sure:true});{const c=run([[ob([0,1,2,3],R,null,{hidden:[1,0]}),150]]);ok(r.status=='match'&&r.p<c.p,'wrong map lowers a partial line-up')}
+r=run([[ob(L,R,[1,0]),150]],T,{name:'Bind',sure:true});ok(r.p>base.p&&r.mapFit,'right map raises confidence');
+r=run([[ob(L,R,[8,5]),180]]);ok(r.status=='match'&&r.scoreFit===false&&r.p<base.p,'impossible score lowers confidence only');
+r=run([[ob(L,R,[8,5]),1500]]);ok(r.scoreFit===true,'score plausible later');
+r=run([[ob(L,R,[1,0]),150]],{...T,mapSure:false},{name:'Haven',sure:true});const r2=run([[ob(L,R,[1,0]),150]],T,{name:'Haven',sure:true});ok(r.p>r2.p,'a doubtful photo map costs less');
+// --- match changes and misreads
+r=run([[ob([5,6,7,8,9],[20,21,22,23,24],[12,9]),20],[ALL,120]]);ok(r.status=='match','previous match forgotten');
+{const t=new Track();[[ob(L,R,[9,5]),0],[ob(L,R,[9,1]),20],[ob(L,R,[9,5]),40]].forEach(([o,d])=>t.add(o,now+d*1000));ok(t.seen===3&&String(t.score)==='9,5','one misread score does not restart the match')}
+{const t=new Track();[[ob([0,1],R,[12,9],{hidden:[3,0]}),0],[ob([2],[10],[0,1]),200],[ob([2],[10],[1,1]),260]].forEach(([o,d])=>t.add(o,now+d*1000));ok(t.seen===1&&t.own.size===1,'score back to the start twice means a new match')}
+// --- unknown and doubtful board places
+const T3={...T,teams:[[0,1,2,3,null],[10,11,12,null,null]]};r=run([[ob([0,1,2,3,7],[10,11,12,20,21],[1,0]),150]],T3);ok(r.status=='match'&&r.matched==7,'unknown board places absorb');
+r=run([[ob([0,1,2,3,7],[10,11,20,21,22],[1,0]),150]],T3);ok(r.status=='conflict','more unknown agents than unknown places');
+const T4={...T,score:[5,3]};r=run([[ob(R,L,[4,6]),200]],T4);ok(r.status=='match'&&r.swapped&&r.scoreFit,'mid-game swapped score');
+const o=ob([0,1,2,3],R,null,{hidden:[1,0]});o.left.push({agent:9,sure:false,score:.73});r=run([[o,150]]);const r0=run([[ob([0,1,2,3],R,null,{hidden:[1,0]}),150]]);ok(r.status=='match'&&r.p<r0.p,'unclear reading lowers confidence but is not a no');
+r=run([[ob([0,1,[9]],R,null,{hidden:[2,0]}),150]]);ok(r.status=='match'&&r.soft.length==1,'half-covered portrait never makes a no');
+const TD={...T,teams:[[9,1,2,3,4],R],sure:[[false,true,true,true,true],[true,true,true,true,true]]};
+r=run([[ALL,60]],TD);ok(r.status=='match'&&r.matched==9,'wrong doubtful board agent does not reject');
+r=run([[ALL,60]],{...TD,sure:[[true,true,true,true,true],[true,true,true,true,true]]});ok(r.status=='conflict','wrong confirmed board agent rejects');
+r=run([[ob([0,8,2,3,4],R,[0,0]),60]],TD);ok(r.status=='conflict','one doubtful place excuses only one agent');
+r=run([[ob(R,L,[0,0]),60]],TD);ok(r.status=='match'&&r.swapped,'doubtful place with reversed teams');
+console.log(n,'rule tests passed; p(10 agents)=',run([[ALL,60]]).p.toFixed(3),'p(7 visible)=',run([[ob([0,1],R,null,{hidden:[3,0]}),60]]).p.toFixed(3));

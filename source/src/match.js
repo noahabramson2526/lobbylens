@@ -86,7 +86,7 @@ export function evaluate(target, tr, pop, nMaps = 7) {
   const [A, B] = target.teams, [sA, sB] = target.sure || [], best = decisive(tr), n = orient(tr, best, A, B, pop, sA, sB), s = orient(tr, best, B, A, pop, sB, sA), key = x => x.matched - 3 * x.hard.length - x.soft.length;
   const swapped = key(s) > key(n), r = swapped ? s : n; let lr = r.logLR - Math.LN2; // two orientations were tried
   lr -= 1.6 * r.soft.length;
-  let mapFit = null; const m = tr.map; if (m && target.map) { mapFit = m.name === target.map; const w = m.sure ? 1 : .5; lr += mapFit ? w * Math.log(nMaps) : -(m.sure ? (target.mapSure === false ? 1.6 : m.by === 'scene' ? m.weak ? .5 : 2.5 : 4) : .8); }
+  let mapFit = null; const m = tr.map; if (m && target.map) { mapFit = m.name === target.map; const w = m.sure ? 1 : .5; lr += mapFit ? w * Math.log(nMaps) : -(m.sure ? (target.mapSure === false ? 1.6 : m.by === 'scene' ? 2.5 : 4) : .8); }
   const sc = scoreCheck(target, tr.score, tr.scoreT, swapped); lr += sc.weight;
   const o = Math.exp(Math.min(40, lr)) * PRIOR, p = o / (1 + o);
   const out = { matched: r.matched, hard: r.hard, soft: r.soft, hits: r.hits, swapped, p, score: tr.score, scoreFit: sc.fit, map: m, mapFit, seen: tr.seen, full: best, fullHit: r.full, view: tr.view, near: r.hard.length === 1 && r.matched >= 4 && ((tr.own.get(r.hard[0]) || tr.foe.get(r.hard[0])).n < 2), ahead: sc.why === 'ahead' };
@@ -96,4 +96,4 @@ export function evaluate(target, tr, pop, nMaps = 7) {
   return { ...out, all, status: enough ? 'match' : 'open' };
 }
 
-export const label = p => p >= .9 ? 'Very likely' : p >= .6 ? 'Likely' : p >= .25 ? 'Possible' : 'Weak';
+export const label = p => p >= .9 ? 'Very likely' : p >= .6 ? 'Likely' : 'Possible';

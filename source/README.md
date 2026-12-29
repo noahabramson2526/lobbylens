@@ -20,15 +20,22 @@ Any static HTTPS host works the same way.
 | Read the photo | `photo.js`, `agents.js` | Finds portraits by masked normalised correlation with the official icons, then locks all ten slots to one perspective plane |
 | Read the map from the photo | `mapphoto.js` | Compares the background artwork with each map's official splash |
 | List streams | `twitch.js` | Official Twitch API, device code sign-in, every page of the VALORANT category |
-| Read each stream | `scan.js`, `worker.js`, `jpeg.js`, `hud.js`, `digits.js` | Requests an unusual preview size so Twitch returns a current frame, downloads about the first 12 KB, decodes only the top strip, reads living agents and score |
-| Check the map on stream | `minimap.js` | Matches the minimap silhouette, for candidates only |
-| Decide | `match.js` | Adds up agents over time in both team orders; six or more agree and nothing certain conflicts |
+| Read each stream | `scan.js`, `worker.js`, `jpeg.js`, `hud.js`, `digits.js` | Requests an unusual preview size so Twitch returns a current frame, downloads about the first 12 KB, decodes only the top strip, reads the score and all ten places: agent visible, player dead, or covered by an overlay. Pictures older than 45 s are cached copies and are asked for again |
+| Find the map on stream | `scene.js`, `minimap.js` | Colour and edge statistics of the scenery, added up over several looks, plus the minimap outline when it is visible. For candidates only |
+| Decide | `match.js` | See the rules below |
 
-New agents and maps are picked up from valorant-api.com once a day.
+### Rules
+
+- **No**: a clearly read agent is not on your board. One is enough, in any phase of the round, even if only two players are alive. Nothing else rules a stream out.
+- **Yes**: at a moment when nobody is dead, every visible agent is on your board. Players covered by an overlay are left out of the count, so 7 of 7 visible is a yes. At least six agents must agree.
+- **Still checking**: everything fits so far, but somebody was dead at every look. The next round start decides. Looks with dead players can add up to a yes only once all ten agents have been seen, or when the same places stay empty for four rounds or more, which means something covers them.
+- Score, match time and map only change the percentage.
+
+New agents and maps are picked up from valorant-api.com once a day. The scenery check knows the seven maps of the rotation of December 2026 (Abyss, Bind, Corrode, Haven, Lotus, Summit, Sunset); other maps need a visible minimap. After a rotation change, retrain it with `npm run train -- frames` (see `tools/train_scene.py`).
 
 ## Build and test
 
-`npm install`, `npm run build`, `npm test`. To try the photo reader on a picture: `npm run photo -- picture.jpg`.
+`npm install`, `npm run build`, `npm test`. To try the reader on a loading-screen photo or a mid-game screenshot: `npm run photo -- picture.jpg`.
 
 ## Credits
 

@@ -1,50 +1,58 @@
-# Test report, 29 December 2026
+# Test report, version 1.1, 29 December 2026
 
-"Real" means pictures taken from live Twitch streams that night. "Simulated" means generated or replayed data.
+"Real" means pictures taken from live Twitch streams that day. "Simulated" means generated or replayed data. "Tuned on" marks tests whose pictures also helped to set thresholds, so they show that nothing broke rather than how well new cases go.
 
-## Real data
+## Real data, new in 1.1
 
 | Test | Result |
 | --- | --- |
-| Agents in the in-game HUD, 34 strips labelled by eye, 960 px | 242 of 243 found, 0 wrong |
-| Score in the same strips | 30 of 34 read, 0 wrong. Some of these strips were used to make the digit shapes |
-| Loading screens, first look at new images (10) | 61 of 77 clear portraits, 1 confident error, 7 of 10 maps. Two problems found and fixed: stretched resolutions and one column hidden by a webcam |
-| Loading screens, next 6 new images after the fixes | 47 of 47 clear portraits, 6 of 6 maps, 0 wrong. 1 of 3 partly covered portraits read, others left blank. One of 10 fully covered players got a guess, marked "please check" |
-| Loading screen to the streamer's own gameplay. The app's recognition and matching code ran on live previews outside the app; I entered the agents visible on each loading screen and left the map out | 18 of 19 found |
-| Teammates streaming the same match, run the same way | Found from each other's loading screens: 8 of 8 agents (73%) and 9 of 9 agents (97%) |
-| Wrong streams shown as a match | 0 in about 450 comparisons |
-| Minimap map check, 20 minimaps | 10 visible ones right, 10 covered ones left blank. Also used for tuning |
+| Live search with the app's own engine over about 265 live streams, 12 random line-ups | 11 found, first yes after 5 to 59 s. The twelfth stream's match had ended (9-13) and it went offline. No wrong streamer shown |
+| The same with 3 line-ups where two streamers were in one match | Both found, 3 of 3 times |
+| Three screenshots of one match sent by the app's owner, each used as the board against the other two | 6 of 6 a yes. In the picture with three players partly covered by an overlay, all three were read from the visible half |
+| The same match searched in 360 saved HUD strips of 158 streamers | Two streamers found, both with 10 of 10 agents. 153 a clear no, 3 still open with only one agent seen |
+| Every complete line-up (134) against every other strip | Own stream: 78 of 78 a yes with nobody dead, 132 of 132 kept open with somebody dead, never a no. Other streams: 46,362 a no (25,282 of those with players dead), 1,520 open, 14 a yes. 12 of the 14 were streamers who really shared a match. The other 2 are one pair that fits 7 of 7 visible agents by chance; the app shows it as "Possible", about 10% |
+| Dead or covered, 87 difficult strips labelled by eye (tuned on) | "Nobody dead" judged right in 85. The 2 misses were on the careful side |
+| Map from the scenery, 37 live matches of streamers never used for training | 35 declared, 0 wrong, 2 undecided. Usually 5 looks |
+| Map from the scenery, 120 more live matches, streamers partly used for training | 107 declared, 0 wrong |
+| Map from the scenery on maps outside the rotation, 29 live matches | 4 wrongly declared as a rotation map. So the scenery is ignored when your own map is not in the rotation |
+
+The true map in these tests came from the app's minimap reader. Single frames are right about 7 times in 10, which is why several looks are added up.
+
+## Real data, repeated from 1.0
+
+| Test | Result |
+| --- | --- |
+| Agents in the in-game HUD, 34 strips labelled by eye, 960 px (tuned on) | 243 of 243, 0 wrong |
+| Score in the same strips (tuned on) | 30 of 34 read, 0 wrong |
+| Loading screens, 16 pictures (tuned on) | 123 of 124 clear portraits, 16 of 16 maps, 0 wrong. On first look, before fixes, 10 of these gave 61 of 77 and 7 maps |
+| Loading screen to the streamer's own gameplay, run with 1.0 | 18 of 19 found |
 
 ## Simulated data
 
 | Test | Result |
 | --- | --- |
-| Phone photos: angle, blur, glare, moire. 90 light to moderate, not used for tuning | 767 of 780 agents found, 0 wrong, 88 of 90 maps, 0 wrong. 12 guesses for covered players, all marked "please check" |
-| The same, 30 severe photos | 211 of 260 agents found, 7 wrong and 19 guesses for covered players, all marked "please check", 21 of 30 maps, 0 wrong |
-| Mid-game screenshots (4) and photos (20) | 40 of 40; 182 of 200 with 5 wrong. The photos were used for tuning |
-| Matching rules: reversed teams, dead agents, wrong map, conflicting agent, delayed stream, impossible score, doubtful photo reading | 23 of 23 pass |
-| Whole app against a stand-in Twitch with 3,000 streams, Chrome and WebKit | The one correct streamer found, no others |
+| Rules: covered players, dead players, two players left, reversed teams, wrong map, impossible score, doubtful photo reading, match change | 39 of 39 pass |
+| Whole app against a stand-in Twitch playing real frame sequences, 900 streams, Chrome and WebKit | Only the right streamers found. Same result in Chrome with 20% of the pictures replaced by old ones from other matches |
+| 3,000 streams in Chrome | 57 s, 45 MB, only the right streamer found |
+| Phone photos of loading screens: angle, blur, glare, moire. 90 light to moderate | 767 of 780 agents, 0 wrong. 12 guesses for covered players, all marked "please check" |
+| The same, 30 severe photos | 211 of 260 agents. 7 wrong and 19 guesses for covered players, all marked "please check" |
+| Mid-game screenshots (4) and photos (20, tuned on) | 40 of 40; 182 of 200 with 5 wrong |
 
-## Speed
+## Reported by the owner
 
-Measured on a 2-core cloud machine, not an iPhone.
-
-- Photo reading: 1.4 to 4 s typical, up to 12 s for poor photos or in WebKit
-- 3,000 simulated streams: 35 to 55 s and about 45 MB
-- 39 real streams in one batch: 0.7 s
-- Memory for page data: about 7 MB in Chrome
+Version 1.0 on a physical iPhone with a real Twitch sign-in found three streamers in the owner's match, all correct.
 
 ## Not tested
 
-- A physical iPhone. WebKit on Linux is the same engine family as Safari but not the same build
-- Signing in to Twitch with a real Client ID, or listing every live stream with it. The endpoints were confirmed reachable from a browser and the flow was run against a stand-in
-- A real phone photo of a monitor
+- Version 1.1 on a physical iPhone. WebKit on Linux is the same engine family as Safari but not the same build
 - Battery use
 
 ## Known limits
 
-- Evidence builds up over rounds. In the real tests a match first reached six agents between half a minute and 29 minutes after loading, partly because the test logger under-read some frames
+- The scenery check knows Abyss, Bind, Corrode, Haven, Lotus, Summit and Sunset. Other maps need a visible minimap, and a rotation change or map rework needs retraining
+- With few visible agents and popular picks, another match can look the same. The app then says "Possible" with a low percentage
 - The percentage is an estimate, not a measured hit rate
-- The minimap is often hidden by a webcam, so the map check is frequently unavailable
-- Not found: streams outside the VALORANT category, delays longer than about seven minutes, gameplay shown in a small window
+- Not found: streams outside the VALORANT category, gameplay shown in a small window, streams with a hidden HUD
 - iPhone pauses web apps when the screen locks or you switch apps
+
+Speeds were measured on a 2-core cloud machine, not an iPhone.

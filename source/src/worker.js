@@ -10,37 +10,45 @@ import { readSplash, addSplash } from './mapphoto.js';
 let banks = null, rangeOK = true;
 const FIRST = 12288;
 
+// Twitch keeps every picture size for up to five minutes and states when that copy expires, so expiry minus lifetime is
+// the moment the picture was made. A phone clock that is off cancels out: the freshest picture seen so far counts as new.
+let skew = Infinity;
+function ageOf(r) {
+  const life = /max-age=(\d+)/.exec(r.headers.get('cache-control') || ''), end = Date.parse(r.headers.get('expires') || ''); if (!life || !(end > 0)) return 0;
+  const age = Date.now() - end + life[1] * 1000; skew = Math.min(skew, age); return age - skew;
+}
+
 /** First `n` bytes of an image. Uses a Range request; if the browser insists on a preflight (the CDN rejects those),
  *  falls back to reading the stream and cancelling it early. */
 async function head(url, n, from = 0) {
   if (rangeOK) {
-    try { const r = await fetch(url, { headers: { Range: `bytes=${from}-${from + n - 1}` }, cache: 'no-store' }); if (!r.ok || /404_/.test(r.url)) return null; const b = new Uint8Array(await r.arrayBuffer()); if (r.status === 206 || !from) return b; }
+    try { const r = await fetch(url, { headers: { Range: `bytes=${from}-${from + n - 1}` }, cache: 'no-store' }); if (!r.ok || /404_/.test(r.url)) return null; const age = ageOf(r), b = new Uint8Array(await r.arrayBuffer()); b.age = age; if (r.status === 206 || !from) return b; }
     catch (e) { if (e.name === 'AbortError') throw e; const t = await stream(url, n + from).catch(() => null); if (!t) throw e; rangeOK = false; return from ? t.subarray(from) : t; }
   }
   const t = await stream(url, n + from); return t && (from ? t.subarray(from) : t);
 }
 async function stream(url, n) {
   const c = new AbortController(), r = await fetch(url, { signal: c.signal, cache: 'no-store' }); if (!r.ok || /404_/.test(r.url)) { c.abort(); return null; }
-  const rd = r.body.getReader(), parts = []; let len = 0;
+  const age = ageOf(r), rd = r.body.getReader(), parts = []; let len = 0;
   for (;;) { const { done, value } = await rd.read(); if (done) break; parts.push(value); len += value.length; if (len >= n) { rd.cancel().catch(() => {}); c.abort(); break; } }
-  const out = new Uint8Array(len); let o = 0; for (const p of parts) { out.set(p, o); o += p.length; } return out;
+  const out = new Uint8Array(len); let o = 0; for (const p of parts) { out.set(p, o); o += p.length; } out.age = age; return out;
 }
 const join = (a, b) => { const o = new Uint8Array(a.length + b.length); o.set(a); o.set(b, a.length); return o; };
 
 /** Columns 11-89% cover the HUD even when a 4:3 image is stretched to 16:9. geo = geometry learned from an earlier look. */
 async function hud({ url, w, h, geo }) {
-  let b = await head(url, FIRST), used = 0; if (!b) return { gone: true, bytes: 0 };
+  let b = await head(url, FIRST), used = 0; if (!b) return { gone: true, bytes: 0 }; const age = b.age || 0;
   const rows = Math.ceil(h * .078), x0 = w * .11, x1 = w * .89; let im = decodeTop(b, rows, x0, x1);
   if (im && !im.complete && b.length >= FIRST) { const more = await head(url, FIRST, FIRST).catch(() => null); if (more) { b = join(b, more); im = decodeTop(b, rows, x0, x1); } }
   used = b.length; if (!im) return { bad: true, bytes: used }; if (im.height < 32) return { bad: true, bytes: used };
-  return { hud: readHud(im, banks, geo), t: Date.now(), bytes: used, full: !rangeOK };
+  return { hud: readHud(im, banks, geo), t: Date.now() - age, age, bytes: used, full: !rangeOK };
 }
 async function minimap({ url, h, stretch }) {
   let b = await head(url, 98304); if (!b) return null; const rows = Math.ceil(h * .44), im = decodeTop(b, rows, 0, h * 16 / 9 * .25 * stretch);
-  if (!im || im.height < rows * .7) return null; return { map: readMap(im, h / 1080, stretch), bytes: b.length };
+  if (!im || im.height < rows * .7) return null; return { map: readMap(im, h / 1080, stretch), age: b.age, bytes: b.length };
 }
 /** Map from the scenery: one small preview of the whole frame. Returns log-probabilities per map, or null for unusable frames. */
-async function scene({ url }) { const b = await head(url, 65536); if (!b) return null; const im = decodeTop(b); return im && im.complete ? { lp: readScene(im), bytes: b.length } : { lp: null, bytes: b.length }; }
+async function scene({ url }) { const b = await head(url, 65536); if (!b) return null; const im = decodeTop(b); return im && im.complete ? { lp: readScene(im), age: b.age, bytes: b.length } : { lp: null, bytes: b.length }; }
 const slim = r => r && { kind: r.kind, n: r.n, locked: r.locked, one: r.one, teams: r.teams.map(t => t.map(s => s && { agent: s.agent, score: s.score, margin: s.margin, second: s.second, x: s.x, y: s.y, size: s.size })) };
 let photo = null, original = null;
 const crop = (im, x, y, w, h) => { const d = new Uint8ClampedArray(w * h * im.ch); for (let r = 0; r < h; r++) { const o = ((y + r) * im.width + x) * im.ch; d.set(im.data.subarray(o, o + w * im.ch), r * w * im.ch); } return { data: d, width: w, height: h, ch: im.ch }; };
@@ -50,7 +58,7 @@ const corner = (g, st) => crop(g, 0, 0, Math.min(g.width, Math.ceil(g.height * 1
 const jobs = {
   init({ icons, extra }) { banks = { tiny: buildBank(icons, 8), lo: buildBank(icons, 12), hi: buildBank(icons, 24), top: buildBank(icons, 24, .5) }; for (const [n, a] of extra.shapes) addShape(n, a); for (const [n, a] of extra.splashes) addSplash(n, a); return true; },
   hud, minimap, scene,
-  photo({ data, width, height }) { original = photo = { data, width, height, ch: 4 }; return true; },
+  photo({ data, width, height, ch = 4 }) { original = photo = { data, width, height, ch }; return true; },
   squeeze({ k }) { photo = k === 1 ? original : resize(original, Math.round(original.width * k), original.height); return true; },
   propose({ scale, mirrors }) { return proposeAt(photo, banks.tiny, scale, mirrors); },
   strip() { // a clean screenshot can be read directly

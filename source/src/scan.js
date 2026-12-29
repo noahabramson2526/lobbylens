@@ -9,11 +9,12 @@ const CDN = 'https://static-cdn.jtvnw.net/previews-ttv/live_user_';
 export const frameUrl = (login, w, h) => `${CDN}${login.toLowerCase()}-${w}x${h}.jpg`;
 /** Pick rates over 88 team line-ups read from live streams on 2026-12-29; the app keeps updating them while scanning. */
 export const RATES = { Clove: .75, Chamber: .49, Jett: .48, Fade: .41, Reyna: .38, Sova: .31, Hush: .24, Phoenix: .24, Cypher: .19, Sage: .18, Neon: .18, Waylay: .14, Omen: .14, Skye: .13, Raze: .11, Yoru: .09, Deadlock: .07 };
-const SIZES = 90; // distinct sizes; cached copies expire long before the cycle repeats
+const SIZES = 90; // distinct sizes; our own cached copies expire long before the cycle repeats
+const STALE = 45000; // a picture older than this is a cached copy that somebody else asked for
 
 export class Scanner {
   constructor({ pool, twitch, K, rates, onUpdate, small = false, parallel = 28 }) { Object.assign(this, { pool, twitch, onUpdate, small, parallel }); this.pop = new Popularity(K, rates); this.s = new Map(); this.target = null; this.reset(); }
-  reset() { this.s.clear(); this.done = 0; this.total = 0; this.listed = false; this.running = false; this.error = null; this.bytes = 0; this.frames = 0; this.gone = 0; this.t0 = 0; this.firstPass = 0; }
+  reset() { this.s.clear(); this.done = 0; this.total = 0; this.listed = false; this.running = false; this.error = null; this.bytes = 0; this.frames = 0; this.gone = 0; this.stale = 0; this.t0 = 0; this.firstPass = 0; }
   get counts() { let live = 0, watch = 0; for (const x of this.s.values()) { if (!x.out) live++; if (!x.out && x.n && x.next < Infinity) watch++; } return { done: this.done, total: this.total, listed: this.listed, watch }; }
 
   start(signal) {
@@ -51,7 +52,9 @@ export class Scanner {
     if (r.bad && x.fail < 2) throw new Error('bad image');
     if (!x.n++) this.done++; x.fail = 0;
     if (r.gone) { this.gone++; x.out = true; this._drop(x); this.onUpdate(); return; }
-    const had = x.tr.own.size + x.tr.foe.size; x.tr.add(r.hud, r.t || Date.now()); x.stretch = r.hud ? r.hud.stretch : x.stretch; x.miss = r.hud ? 0 : x.miss + 1; x.geo = r.hud ? r.hud.left.length + r.hud.right.length >= 4 ? r.hud.geo : x.geo : x.miss > 1 ? null : x.geo; x.at = r.t || Date.now();
+    // never step back in time, and rather ask again in another size than trust an old copy (it may show the match before)
+    if (r.t < (x.at || 0) - 2000 || r.age > STALE && (x.old || 0) < 2) { x.old = (x.old || 0) + 1; this.stale++; x.next = x.old > 2 ? Date.now() + 15000 : 0; return; }
+    x.old = 0; const had = x.tr.own.size + x.tr.foe.size; x.tr.add(r.hud, r.t || Date.now()); x.stretch = r.hud ? r.hud.stretch : x.stretch; x.miss = r.hud ? 0 : x.miss + 1; x.geo = r.hud ? r.hud.left.length + r.hud.right.length >= 4 ? r.hud.geo : x.geo : x.miss > 1 ? null : x.geo; x.at = r.t || Date.now();
     if (r.hud) for (const k of ['own', 'foe']) if (x.tr[k].size === 5 && !x.tr['p' + k]) { x.tr['p' + k] = 1; this.pop.add(x.tr[k]); }
     if (had > x.tr.own.size + x.tr.foe.size) { x.tr.pown = x.tr.pfoe = 0; x.mapTries = 0; x.scene = null; }
     this._judge(x, Date.now()); this.onUpdate();
@@ -73,13 +76,14 @@ export class Scanner {
   }
   /** Which map is the stream on? The scenery is checked every time, the minimap on the first few looks; whichever is sure first wins. */
   async _map(x) {
-    x.mapBusy = true; const k = x.mapTries = (x.mapTries || 0) + 1, tr = x.tr, since = tr.since, v = (this.pass + x.n * 5 + k) % SIZES, same = () => x.tr === tr && tr.since === since;
+    const known = !this.target.map || solidMaps().includes(this.target.map); // the scenery check only knows the maps of the current rotation
+    x.mapBusy = true; const k = x.mapTries = (x.mapTries || 0) + 1, tr = x.tr, since = tr.since, v = (this.pass + x.n * 5 + k) % SIZES, same = q => x.tr === tr && tr.since === since && !(q && q.age > STALE && Date.now() - q.age < since);
     try {
-      const w = 320 + (v & ~1), r = await this.pool.run('scene', { url: frameUrl(x.login, w, Math.round(w * 9 / 16)) });
-      if (r) { this.bytes += r.bytes; if (r.lp && same()) { addLook(x.scene = x.scene || [], r.lp); const m = sceneVerdict(x.scene); if (m && m.sure) tr.map = { name: m.map, sure: true, by: 'scene', score: m.score, weak: !solidMaps().includes(this.target.map) }; } }
+      const w = 320 + (v & ~1), r = known && await this.pool.run('scene', { url: frameUrl(x.login, w, Math.round(w * 9 / 16)) });
+      if (r) { this.bytes += r.bytes; if (r.lp && same(r)) { addLook(x.scene = x.scene || [], r.lp); const m = sceneVerdict(x.scene); if (m && m.sure && known) tr.map = { name: m.map, sure: true, by: 'scene', score: m.score }; } }
       if (!tr.map && k <= 4 && same()) {
         const W = 1280 + v, h = Math.round(W * 9 / 16), q = await this.pool.run('minimap', { url: frameUrl(x.login, W, h), h, stretch: x.stretch || 1 });
-        if (q) { this.bytes += q.bytes; if (q.map && q.map.sure && same()) tr.map = { name: q.map.map, sure: true, by: 'minimap', score: q.map.score }; }
+        if (q) { this.bytes += q.bytes; if (q.map && q.map.sure && same(q)) tr.map = { name: q.map.map, sure: true, by: 'minimap', score: q.map.score }; }
       }
       if (tr.map && this.target && same()) { x.ev = evaluate(this.target, tr, this.pop); this.onUpdate(); }
     } catch {} finally { x.mapBusy = false; }

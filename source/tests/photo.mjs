@@ -1,11 +1,16 @@
-// Reads a loading-screen or mid-game picture from the command line with the app's own code: node tests/photo.mjs picture.png
+// Reads a loading-screen photo or a mid-game screenshot from the command line, with the app's own worker code:
+// node tests/photo.mjs picture.png
 import fs from 'fs'; import { PNG } from 'pngjs'; import jpeg from 'jpeg-js';
-import { buildBank } from '../src/agents.js'; import { interpret, proposeAt, resize, grade, readPhoto } from '../src/photo.js'; import { readSplash } from '../src/mapphoto.js'; import { builtinIcons } from '../src/assets.js';
-const ic = builtinIcons(), banks = { tiny: buildBank(ic, 8), lo: buildBank(ic, 12), hi: buildBank(ic, 24) };
+import { resize, grade, readPhoto } from '../src/photo.js'; import { builtinIcons } from '../src/assets.js';
+let reply; globalThis.self = { postMessage: m => reply = m }; await import('../src/worker.js');
+const run = async (job, arg) => { await self.onmessage({ data: { id: 1, job, arg } }); if (reply.err !== undefined) throw new Error(reply.err); return reply.ok; };
+const ic = builtinIcons(), name = a => ic[a].name; await run('init', { icons: ic, extra: { shapes: [], splashes: [] } });
 for (const f of process.argv.slice(2)) {
   const b = fs.readFileSync(f), p = b[0] === 0xff ? jpeg.decode(b, { useTArray: true }) : PNG.sync.read(b); let im = { data: p.data, width: p.width, height: p.height, ch: 4 };
   const k = Math.min(1, 1600 / Math.max(im.width, im.height * .75)); if (k < 1) im = resize(im, Math.round(im.width * k), Math.round(im.height * k));
-  let ph = im; const J = { propose: a => proposeAt(ph, banks.tiny, a.scale, a.mirrors), interpret: a => interpret(ph, banks, a.dets, a.kind), squeeze: a => { ph = a.k === 1 ? im : resize(im, Math.round(im.width * a.k), im.height); }, splash: a => readSplash(ph, a.teams) };
-  const t = performance.now(), r = await readPhoto(async (j, a) => J[j](a), 3);
-  console.log(f, Math.round(performance.now() - t) + ' ms', r ? r.teams.map(g => g.map(s => { const q = grade(s); return q === 'none' ? '?' : ic[s.agent].name + (q === 'sure' ? '' : ' (check)'); }).join(', ')).join('  VS  ') + '  MAP ' + (r.map ? r.map.map + (r.map.sure ? '' : ' (check)') : '?') : 'nothing found');
+  const t = performance.now(); await run('photo', im); const s = await run('strip', {});
+  const show = (teams, map) => console.log(f, Math.round(performance.now() - t) + ' ms', teams.map(g => g.join(', ')).join('  VS  ') + '  MAP ' + (map ? map.map + (map.sure ? '' : ' (check)') : '?'));
+  if (s && s.left.length + s.right.length >= 4) { show([s.left, s.right].map(g => g.map(a => name(a.agent) + (a.sure ? '' : ' (check)'))), s.map); continue; }
+  const r = await readPhoto((job, arg) => run(job, arg), 3); if (!r) { console.log(f, 'nothing found'); continue; }
+  show(r.teams.map(g => g.map(s => { const q = grade(s); return q === 'none' ? '?' : name(s.agent) + (q === 'sure' ? '' : ' (check)'); })), r.map);
 }
