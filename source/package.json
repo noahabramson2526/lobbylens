@@ -1,0 +1,8 @@
+{
+  "name": "lobbylens",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": { "build": "node build.mjs", "test": "node tests/match.mjs", "photo": "node tests/photo.mjs" },
+  "devDependencies": { "esbuild": "^0.28.2", "jpeg-js": "^0.4.4", "pngjs": "^7.0.0" }
+}
