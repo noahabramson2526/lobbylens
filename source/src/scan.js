@@ -13,7 +13,8 @@ const SIZES = 90; // distinct sizes; our own cached copies expire long before th
 const STALE = 45000; // a picture older than this is a cached copy that somebody else asked for
 
 export class Scanner {
-  constructor({ pool, twitch, K, rates, onUpdate, small = false, parallel = 28 }) { Object.assign(this, { pool, twitch, onUpdate, small, parallel }); this.pop = new Popularity(K, rates); this.s = new Map(); this.target = null; this.reset(); }
+  constructor({ pool, twitch, K, rates, onUpdate, small = false, parallel = 28, known = [] }) { Object.assign(this, { pool, twitch, onUpdate, small, parallel }); this.known = new Set(known); // known: ids of streamers you remember
+    this.pop = new Popularity(K, rates); this.s = new Map(); this.target = null; this.reset(); }
   reset() { this.s.clear(); this.done = 0; this.total = 0; this.listed = false; this.running = false; this.error = null; this.bytes = 0; this.frames = 0; this.gone = 0; this.stale = 0; this.t0 = 0; this.firstPass = 0; }
   get counts() { let live = 0, watch = 0; for (const x of this.s.values()) { if (!x.out) live++; if (!x.out && x.n && x.next < Infinity) watch++; } return { done: this.done, total: this.total, listed: this.listed, watch }; }
 
@@ -25,7 +26,7 @@ export class Scanner {
   }
   async _list(again) {
     try {
-      await this.twitch.streams(page => { for (const u of page) { if (this.s.has(u.user_id)) continue; this.s.set(u.user_id, { id: u.user_id, login: u.user_login, name: u.user_name, lang: u.language, viewers: u.viewer_count, title: u.title, tr: new Track(), n: 0, miss: 0, fail: 0, next: 0, ev: null }); this.total++; } this.onUpdate(); }, this.signal);
+      await this.twitch.streams(page => { for (const u of page) { if (this.s.has(u.user_id)) continue; this.s.set(u.user_id, { id: u.user_id, login: u.user_login, name: u.user_name, lang: u.language, viewers: u.viewer_count, title: u.title, tr: new Track(), n: 0, miss: 0, fail: 0, next: 0, ev: null }); this.total++; } this.onUpdate(); }, this.signal, { first: [...this.known] });
       this.listed = true; this.error = null;
     } catch (e) { if (!again) this.error = e; if (!again && !this.s.size) this.listed = true; }
     this.onUpdate();
@@ -35,7 +36,7 @@ export class Scanner {
 
   _pick() {
     const now = Date.now(); let best = null, bp = -1;
-    for (const x of this.s.values()) { if (x.busy || x.out || x.next > now) continue; const p = !x.n ? 5 + (x.fail ? -1 : 0) : x.ev && x.ev.status === 'match' ? 9 : x.ev && x.ev.status === 'open' ? 3 + x.ev.matched * .4 : 1; if (p > bp) { bp = p; best = x; if (p >= 9) break; } }
+    for (const x of this.s.values()) { if (x.busy || x.out || x.next > now) continue; const p = !x.n ? (this.known.has(x.id) ? 8 : 5) + (x.fail ? -1 : 0) : x.ev && x.ev.status === 'match' ? 9 : x.ev && x.ev.status === 'open' ? 3 + x.ev.matched * .4 : 1; if (p > bp) { bp = p; best = x; if (p >= 9) break; } }
     return best;
   }
   async _loop() {
@@ -59,7 +60,10 @@ export class Scanner {
     if (had > x.tr.own.size + x.tr.foe.size) { x.tr.pown = x.tr.pfoe = 0; x.mapTries = 0; x.scene = null; }
     this._judge(x, Date.now()); this.onUpdate();
   }
+  /** You said this streamer is not in your match: stop looking at them until you undo it or start a new match. */
+  dismiss(id, on) { const x = this.s.get(id); if (!x) return; x.no = on; if (on) x.next = Infinity; else { x.out = false; x.next = 0; if (x.n) this._judge(x, Date.now()); } this.onUpdate(); }
   _judge(x, now) {
+    if (x.no) { x.next = Infinity; return; }
     if (!this.target) { x.next = x.tr.own.size + x.tr.foe.size >= 10 ? now + 60000 : now + 25000 * (1 + x.miss); return; }
     const was = x.ev && x.ev.status, ev = x.ev = evaluate(this.target, x.tr, this.pop);
     if (ev.status === 'match') { x.next = now + (ev.p > .97 && ev.seen > 3 ? 40000 : 12000); if (was !== 'match') { x.found = x.found || now; this.onMatch && this.onMatch(x); } }
@@ -90,7 +94,7 @@ export class Scanner {
   }
   _drop(x) { x.next = Infinity; if (x.ev) x.ev = { ...x.ev, status: 'none' }; }
   /** Streams that fit so far but were only seen with somebody already dead, best first. */
-  open(min = 5) { return [...this.s.values()].filter(x => !x.out && x.ev && x.ev.status === 'open' && x.ev.matched >= min).sort((a, b) => b.ev.matched - a.ev.matched || b.ev.p - a.ev.p); }
+  open(min = 5) { return [...this.s.values()].filter(x => !x.out && !x.no && x.ev && x.ev.status === 'open' && x.ev.matched >= min).sort((a, b) => b.ev.matched - a.ev.matched || b.ev.p - a.ev.p); }
   /** Current candidates, best first. */
-  matches() { return [...this.s.values()].filter(x => x.ev && x.ev.status === 'match').sort((a, b) => b.ev.p - a.ev.p || b.ev.matched - a.ev.matched); }
+  matches() { return [...this.s.values()].filter(x => !x.no && x.ev && x.ev.status === 'match').sort((a, b) => b.ev.p - a.ev.p || b.ev.matched - a.ev.matched); }
 }

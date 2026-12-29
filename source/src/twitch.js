@@ -42,8 +42,9 @@ export const twitch = {
     if (!r.ok) throw new Error('Twitch API error ' + r.status); return r.json();
   },
   /** Every live VALORANT stream, any language, any viewer count. onPage receives new streams as they arrive.
-   *  Several language-filtered crawls run beside the complete one only to fill the queue faster. */
-  async streams(onPage, signal) {
+   *  Several language-filtered crawls run beside the complete one only to fill the queue faster.
+   *  first: ids of remembered streamers, asked for directly so they need not wait for their page. */
+  async streams(onPage, signal, { first = [] } = {}) {
     const seen = new Set(), crawl = async (extra, must) => {
       let cur = ''; for (let i = 0; i < 200 && !signal.aborted; i++) {
         let j; try { j = await this.get(`streams?game_id=${GAME}&type=live&first=100${extra}${cur ? '&after=' + encodeURIComponent(cur) : ''}`); } catch (e) { if (must || e instanceof AuthError) throw e; return; }
@@ -51,6 +52,8 @@ export const twitch = {
         cur = j.pagination && j.pagination.cursor; if (!cur || !j.data.length) return;
       }
     };
-    await Promise.all([crawl('', true), ...['en', 'ja', 'es', 'pt', 'ko', 'fr', 'de', 'tr'].map(l => crawl('&language=' + l, false))]); return seen.size;
+    const direct = async ids => { try { const j = await this.get('streams?type=live&first=100&' + ids.map(i => 'user_id=' + encodeURIComponent(i)).join('&')), add = j.data.filter(s => s.game_id === GAME && !seen.has(s.user_id) && seen.add(s.user_id)); if (add.length) onPage(add); } catch {} };
+    const ask = []; for (let i = 0; i < first.length; i += 100) ask.push(direct(first.slice(i, i + 100)));
+    await Promise.all([...ask, crawl('', true), ...['en', 'ja', 'es', 'pt', 'ko', 'fr', 'de', 'tr'].map(l => crawl('&language=' + l, false))]); return seen.size;
   }
 };

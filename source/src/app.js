@@ -5,6 +5,7 @@ import { Scanner, frameUrl, RATES } from './scan.js';
 import { readPhoto, grade } from './photo.js';
 import { label, MIN_MATCHED } from './match.js';
 import { exifTime } from './exif.js';
+import { book } from './book.js';
 import WORKER from 'worker-source';
 
 const $ = s => document.querySelector(s);
@@ -12,7 +13,7 @@ const h = (tag, attrs = {}, ...kids) => { const e = document.createElement(tag);
 const ls = { get(k, d) { try { const v = JSON.parse(localStorage.getItem(k)); return v ?? d; } catch { return d; } }, set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch {} } };
 
 const S = { assets: null, pool: null, board: blank(), scan: null, ctl: null, busy: '', note: '', view: 'edit', photoUrl: null };
-function blank() { return { teams: [Array(5).fill(null), Array(5).fill(null)], map: null, mapSure: false, t0: null, t0Sure: false, score: null, from: 'hand' }; } // slot: {agent, state:'sure'|'check'}
+function blank() { return { teams: [Array(5).fill(null), Array(5).fill(null)], map: null, mapSure: false, t0: null, t0Sure: false, score: null, from: 'hand', id: Date.now().toString(36) }; } // id: tells one match from the next in your answers // slot: {agent, state:'sure'|'check'}
 const name = i => S.assets.icons[i].name, known = () => S.board.teams.flat().filter(Boolean).length;
 
 /* ---------- portraits ---------- */
@@ -30,8 +31,8 @@ function board() {
 }
 function changed() { S.board.touched = true; if (S.scan && S.scan.running && S.view === 'scan') S.scan.setTarget(target()); keep(); render(); }
 const target = () => ({ teams: S.board.teams.map(t => t.map(s => s ? s.agent : null)), sure: S.board.teams.map(t => t.map(s => !!s && s.state === 'sure')), map: S.board.map, mapSure: S.board.mapSure, t0: S.board.t0, t0Sure: S.board.t0Sure, score: S.board.score });
-function keep() { ls.set('ll.last', { t: Date.now(), names: S.board.teams.map(t => t.map(s => s && [name(s.agent), s.state])), map: S.board.map, mapSure: S.board.mapSure, t0: S.board.t0, t0Sure: S.board.t0Sure, score: S.board.score }); }
-function restore() { const l = ls.get('ll.last'); if (!l || Date.now() - l.t > 36e5) return; const ix = Object.fromEntries(S.assets.icons.map((x, i) => [x.name, i])); S.board = { ...blank(), teams: l.names.map(t => t.map(s => s && ix[s[0]] !== undefined ? { agent: ix[s[0]], state: s[1] } : null)), map: l.map, mapSure: l.mapSure, t0: l.t0, t0Sure: l.t0Sure, score: l.score }; }
+function keep() { ls.set('ll.last', { t: Date.now(), names: S.board.teams.map(t => t.map(s => s && [name(s.agent), s.state])), map: S.board.map, mapSure: S.board.mapSure, t0: S.board.t0, t0Sure: S.board.t0Sure, score: S.board.score, id: S.board.id }); }
+function restore() { const l = ls.get('ll.last'); if (!l || Date.now() - l.t > 36e5) return; const ix = Object.fromEntries(S.assets.icons.map((x, i) => [x.name, i])); S.board = { ...blank(), teams: l.names.map(t => t.map(s => s && ix[s[0]] !== undefined ? { agent: ix[s[0]], state: s[1] } : null)), map: l.map, mapSure: l.mapSure, t0: l.t0, t0Sure: l.t0Sure, score: l.score, ...(l.id ? { id: l.id } : {}) }; }
 
 /* ---------- sheets ---------- */
 function sheet(title, body, onclose) { const d = h('dialog', { class: 'sheet', 'aria-label': title }, h('header', {}, h('h2', {}, title), h('button', { type: 'button', class: 'x', 'aria-label': 'Close', onclick: () => d.close() }, 'Close')), h('div', { class: 'body' }, body)); d.addEventListener('close', () => { d.remove(); onclose && onclose(); }); d.addEventListener('click', e => { if (e.target === d) d.close(); }); document.body.append(d); d.showModal(); return d; }
@@ -72,7 +73,7 @@ function dedupe(b) { for (const t of b.teams) { const seen = new Map(); t.forEac
 /* ---------- scanning ---------- */
 let lock = null;
 async function awake(on) { try { if (on && !lock && 'wakeLock' in navigator) { lock = await navigator.wakeLock.request('screen'); lock.addEventListener('release', () => { lock = null; }); } else if (!on && lock) { await lock.release(); lock = null; } } catch {} }
-function begin(t) { stop(); S.ctl = new AbortController(); S.scan = new Scanner({ pool: S.pool, twitch, K: S.assets.icons.length, rates: S.assets.icons.map(i => RATES[i.name]), small: ls.get('ll.small', false), parallel: 7 * S.pool.w.length, onUpdate: soon }); S.scan.onMatch = () => { if (navigator.vibrate) navigator.vibrate(60); }; if (t) S.scan.setTarget(t); S.scan.start(S.ctl.signal); }
+function begin(t) { stop(); S.ctl = new AbortController(); S.scan = new Scanner({ pool: S.pool, twitch, K: S.assets.icons.length, rates: S.assets.icons.map(i => RATES[i.name]), small: ls.get('ll.small', false), parallel: 7 * S.pool.w.length, known: Object.keys(book.known), onUpdate: soon }); S.scan.onMatch = () => { if (navigator.vibrate) navigator.vibrate(60); }; if (t) S.scan.setTarget(t); S.scan.start(S.ctl.signal); }
 function stop() { if (S.ctl) S.ctl.abort(); S.ctl = null; S.scan = null; awake(false); }
 function go() {
   if (!twitch.connected) return connect(go); if (known() < MIN_MATCHED) return; S.view = 'scan'; S.note = ''; const t = target();
@@ -85,7 +86,7 @@ const LANG = (() => { try { return new Intl.DisplayNames(['en'], { type: 'langua
 const ago = t => { const s = Math.max(0, Math.round((Date.now() - t) / 1000)); return s < 60 ? `${s} s ago` : `${Math.round(s / 60)} min ago`; };
 const cards = new Map();
 function card(x) {
-  let c = cards.get(x.id); if (!c) { const img = h('img', { alt: '', width: 640, height: 360, decoding: 'async' }); c = { shot: 0, img, root: h('article', { class: 'card' }) }; cards.set(x.id, c); }
+  let c = cards.get(x.id); if (!c) { const img = h('img', { alt: '', width: 640, height: 360, decoding: 'async' }); c = { shot: 0, img, age: h('span', { class: 'age' }), root: h('article', { class: 'card' }) }; cards.set(x.id, c); }
   const e = x.ev, T = S.scan.target, url = 'https://www.twitch.tv/' + encodeURIComponent(x.login); if (x.at - c.shot > 20000 || !c.shot) { c.shot = x.at; const v = (Math.floor(x.at / 1000) % 60) * 2; c.img.src = frameUrl(x.login, 640 + v, 360 + v); }
   const lit = [new Set(e.swapped ? e.hits[1] : e.hits[0]), new Set(e.swapped ? e.hits[0] : e.hits[1])], row = k => h('div', { class: 'ev ' + (k ? 'foe' : 'own') }, T.teams[k].map(a => a == null ? h('span', { class: 'q' }, '?') : portrait(a, k === 1, lit[k].has(a) ? '' : 'dim')));
   const open = e.status === 'open', pct = Math.min(99, Math.round(e.p * 100)), f = e.full, v = e.view, cov = f ? 10 - f.n : 0, dead = v ? v.dead[0] + v.dead[1] : 0, plural = (n, w) => `${n} ${w}${n === 1 ? '' : 's'}`;
@@ -94,20 +95,29 @@ function card(x) {
     open && dead ? `Last look: ${plural(dead, 'player')} dead` : null,
     e.map ? `${e.mapFit === false ? 'Map does not fit: ' : e.mapFit ? 'Map matches: ' : 'Map on stream: '}${e.map.name}${e.map.by === 'scene' ? ' (from the scenery)' : ''}` : 'Map not recognised yet',
     e.score ? `Stream score ${(e.swapped ? [e.score[1], e.score[0]] : e.score).join('–')}${e.scoreFit === true ? ', fits the match time' : e.scoreFit === false ? ', does not fit the match time' : ''}` : null];
-  c.root.className = 'card ' + (open ? 'open' : label(e.p).toLowerCase().replace(' ', '-')); c.root.replaceChildren(
-    h('a', { class: 'shot', href: url, target: '_blank', rel: 'noopener', 'aria-label': `Watch ${x.name} on Twitch` }, c.img, h('span', { class: 'age' }, 'Checked ' + ago(x.at))),
-    h('div', { class: 'top' }, h('div', {}, h('h3', {}, x.name), h('p', {}, `${e.swapped ? 'Enemy team' : 'Your team'} · ${lang(x.lang)} · ${x.viewers.toLocaleString()} watching`)), h('div', { class: 'conf' }, h('strong', {}, open ? 'Checking' : label(e.p)), h('span', {}, open ? `${e.matched} fit so far` : pct < 1 ? '<1%' : `about ${pct}%`))),
-    h('div', { class: 'evs' }, row(0), row(1)), h('ul', {}, facts.filter(Boolean).map(f => h('li', {}, f))), h('a', { class: 'btn watch', href: url, target: '_blank', rel: 'noopener' }, 'Watch on Twitch'));
+  const my = book.mark(S.board.id, x.id), kept = book.has(x.id), was = book.before(x.id, S.board.id);
+  if (was.n) facts.unshift(`In your match ${was.n === 1 ? 'once' : `${was.n} times`} before, last on ${new Date(was.t).toLocaleDateString(undefined, { day: 'numeric', month: 'short' })}`);
+  c.age.textContent = 'Checked ' + ago(x.at); const sig = JSON.stringify([facts, my, kept, open, pct, e.swapped, e.matched, lit.map(s => [...s]), T.teams, x.name]); if (c.sig === sig) return c.root; c.sig = sig; // only rebuild when something changed, so a tap is never lost
+  const ans = (ok, t) => h('button', { type: 'button', class: my === ok ? 'on' : '', 'aria-pressed': String(my === ok), onclick: () => answer(x, my === ok ? null : ok) }, t);
+  c.root.className = 'card ' + (my ? 'very-likely' : open ? 'open' : label(e.p).toLowerCase().replace(' ', '-')); c.root.replaceChildren(
+    h('a', { class: 'shot', href: url, target: '_blank', rel: 'noopener', 'aria-label': `Watch ${x.name} on Twitch` }, c.img, c.age),
+    h('div', { class: 'top' }, h('div', {}, h('h3', {}, x.name), h('p', {}, `${e.swapped ? 'Enemy team' : 'Your team'} · ${lang(x.lang)} · ${x.viewers.toLocaleString()} watching`)), h('div', { class: 'conf' }, my ? [h('strong', {}, 'Confirmed'), h('span', {}, 'by you')] : [h('strong', {}, open ? 'Checking' : label(e.p)), h('span', {}, open ? `${e.matched} fit so far` : pct < 1 ? '<1%' : `about ${pct}%`)])),
+    h('div', { class: 'evs' }, row(0), row(1)), h('ul', {}, facts.filter(Boolean).map(f => h('li', {}, f))), h('a', { class: 'btn watch', href: url, target: '_blank', rel: 'noopener' }, 'Watch on Twitch'),
+    h('div', { class: 'ans', role: 'group', 'aria-label': `Was ${x.name} in your match?` }, ans(true, 'Right'), ans(false, 'Wrong'), h('button', { type: 'button', class: kept ? 'on' : '', 'aria-pressed': String(kept), onclick: () => { book.remember(x, !kept); live(); } }, kept ? 'Remembered' : 'Remember')));
   return c.root;
 }
+/** Right or wrong: noted on this phone. Wrong hides the streamer for this match; right also remembers them. */
+function answer(x, ok) { book.set(S.board.id, x, ok); if (S.scan) S.scan.dismiss(x.id, ok === false); live(); }
 function live() {
   const s = S.scan, box = $('#live'); if (!s || !box) return; const c = s.counts, m = s.matches(), pc = c.total ? Math.round(c.done / c.total * 100) : 0;
   $('#bar').style.width = (c.listed ? pc : Math.min(pc, 95)) + '%'; $('#bar').parentElement.setAttribute('aria-valuenow', pc); $('#count').textContent = `Scanned ${c.done.toLocaleString()} / ${c.total.toLocaleString()} streamers`;
   $('#sub').textContent = !s.running ? 'Stopped.' : !c.total ? (s.error ? '' : 'Getting the list of live streams from Twitch…') : !c.listed ? 'Still loading the list…' : c.done < c.total ? '' : c.watch ? `Everyone checked. Re-checking ${c.watch.toLocaleString()} that could still match.` : 'Everyone checked.';
   const err = $('#err'); err.hidden = !s.error; if (s.error) err.replaceChildren(h('p', {}, s.error.message || 'Something went wrong.'), h('button', { type: 'button', class: 'btn', onclick: () => s.error instanceof AuthError ? connect(go) : go() }, s.error instanceof AuthError ? 'Connect Twitch' : 'Try again'));
-  const good = m.filter(x => x.ev.p >= .6), maybe = m.filter(x => x.ev.p < .6), wait = s.open().slice(0, 6), sec = (t, l, note) => l.length ? [h('h2', {}, t), note ? h('p', { class: 'hint' }, note) : null, ...l.map(card)] : [];
-  box.replaceChildren(...[...sec(good.length === 1 ? 'Likely in your match' : `Likely in your match (${good.length})`, good), ...sec('Possible', maybe, 'Every visible agent matches, but these are popular picks, so another match could look the same. The map, the score or a newly visible player settles it.'), ...sec('Still checking', wait, 'Nothing conflicts so far, but not everyone was alive when we looked. The next round start decides.'),
-    !m.length && !wait.length && c.total && c.done >= c.total && c.listed ? h('p', { class: 'none' }, 'Nobody streaming your match so far. Most matches have no streamer in them. Keep this open and it will keep checking.') : null].filter(Boolean));
+  const yes = x => book.mark(S.board.id, x.id) === true, good = m.filter(x => x.ev.p >= .6 || yes(x)), maybe = m.filter(x => !(x.ev.p >= .6 || yes(x))), wait = s.open().slice(0, 6), sec = (t, l, note) => l.length ? [h('h2', {}, t), note ? h('p', { class: 'hint' }, note) : null, ...l.map(card)] : [];
+  const no = [...s.s.values()].filter(x => x.no), all = [...sec(good.length === 1 ? 'Likely in your match' : `Likely in your match (${good.length})`, good), ...sec('Possible', maybe, 'Every visible agent matches, but these are popular picks, so another match could look the same. The map, the score or a newly visible player settles it.'), ...sec('Still checking', wait, 'Nothing conflicts so far, but not everyone was alive when we looked. The next round start decides.'),
+    !m.length && !wait.length && c.total && c.done >= c.total && c.listed ? h('p', { class: 'none' }, 'Nobody streaming your match so far. Most matches have no streamer in them. Keep this open and it will keep checking.') : null,
+    ...no.map(x => h('p', { class: 'gone', 'data-id': x.id }, h('span', {}, `${x.name}: marked wrong`), h('button', { type: 'button', class: 'plain', onclick: () => answer(x, null) }, 'Undo')))].filter(Boolean);
+  if (all.length !== box.children.length || all.some((e, i) => { const o = box.children[i]; return e !== o && (e.tagName === 'ARTICLE' || o.tagName === 'ARTICLE' || e.textContent !== o.textContent || e.dataset.id !== o.dataset.id); })) box.replaceChildren(...all); // leave the page alone when nothing moved
 }
 function scanView() {
   const b = S.board; return [h('section', { class: 'mini' }, h('div', { class: 'ev own' }, b.teams[0].map(s => s ? portrait(s.agent) : h('span', { class: 'q' }, '?'))), h('div', { class: 'm' }, b.map || 'Map ?'), h('div', { class: 'ev foe' }, b.teams[1].map(s => s ? portrait(s.agent, true) : h('span', { class: 'q' }, '?'))), h('button', { type: 'button', class: 'plain', onclick: () => { S.view = 'edit'; render(); } }, 'Edit')),
@@ -139,11 +149,18 @@ function connect(then) {
   const step2 = async () => { err.hidden = true; box.replaceChildren(h('p', {}, 'Asking Twitch for a code…')); try { const b = await twitch.begin(); box.replaceChildren(h('p', {}, 'Approve this code on Twitch. LobbyLens asks for no permissions; it can only read public stream lists.'), h('p', { class: 'code' }, b.code), h('a', { class: 'btn main', href: b.url, target: '_blank', rel: 'noopener' }, 'Open Twitch'), h('p', { class: 'hint' }, 'Come back here afterwards; this page notices by itself. If the Twitch app opens instead of a web page, go to twitch.tv/activate in Safari and type the code.')); if (await b.wait(ctl.signal)) { d.close(); render(); then && then(); } } catch (e) { step1(); fail(e instanceof AuthError ? e.message : 'Could not reach Twitch. Check your connection.'); } };
   const d = sheet('Connect Twitch', box, () => ctl.abort()); twitch.clientId ? step2() : step1();
 }
-const VERSION = '1.1';
+const VERSION = '1.2';
+function people() {
+  const box = h('div'), draw = () => { const l = Object.entries(book.known).sort((a, b) => b[1].t - a[1].t); box.replaceChildren(l.length ? h('p', { class: 'hint' }, 'When they are live, they are checked first.') : h('p', { class: 'hint' }, 'Nobody yet. Tap Remember on a result, or mark it right.'),
+    ...l.map(([id, k]) => { const n = book.before(id).n; return h('div', { class: 'row' }, h('div', {}, h('strong', {}, k.name), h('span', {}, n ? `In your match ${n === 1 ? 'once' : n + ' times'}` : 'Remembered')), h('button', { type: 'button', class: 'btn quiet', onclick: () => { book.remember({ id }, false); draw(); if (S.view === 'scan') live(); } }, 'Forget')); })); }; draw(); sheet('Remembered streamers', box);
+}
 function settings() {
   const sm = h('input', { type: 'checkbox', id: 'sm', checked: ls.get('ll.small', false), onchange: e => ls.set('ll.small', e.target.checked) });
+  const q = book.tally, kn = Object.keys(book.known).length;
   const d = sheet('Settings', [h('div', { class: 'row' }, h('label', { for: 'sm' }, h('strong', {}, 'Use less data'), h('span', {}, 'Smaller previews. Slightly less reliable on blurry streams.')), sm),
     h('div', { class: 'row' }, h('div', {}, h('strong', {}, 'Twitch'), h('span', {}, twitch.connected ? 'Connected' : 'Not connected')), h('button', { type: 'button', class: 'btn quiet', onclick: () => { d.close(); if (twitch.connected) { twitch.disconnect(); stop(); S.view = 'edit'; render(); } else connect(); } }, twitch.connected ? 'Disconnect' : 'Connect')), twitch.clientId ? h('div', { class: 'row' }, h('div', {}, h('strong', {}, 'Client ID'), h('span', {}, twitch.clientId)), h('button', { type: 'button', class: 'btn quiet', onclick: () => { d.close(); twitch.clientId = ''; stop(); S.view = 'edit'; render(); connect(); } }, 'Change')) : null,
+    h('div', { class: 'row' }, h('div', {}, h('strong', {}, 'Remembered streamers'), h('span', {}, kn ? `${kn}, checked first when live` : 'None yet')), h('button', { type: 'button', class: 'btn quiet', onclick: () => { d.close(); people(); } }, 'Show')),
+    q.right + q.wrong ? h('div', { class: 'row' }, h('div', {}, h('strong', {}, 'Your answers'), h('span', {}, `${q.right} right, ${q.wrong} wrong.${q.n ? ` The app gave these ${Math.round(q.said * 100)}% on average; ${Math.round(q.was * 100)}% were right.` : ''}${q.n && q.n < 20 ? ' Too few to judge yet.' : ''}`))) : null,
     h('p', { class: 'hint' }, 'Everything runs on this phone. Photos are never uploaded. Watching an opponent’s live stream to gain an advantage is stream sniping, which can get you reported.'), h('p', { class: 'hint' }, `Version ${VERSION}. Agents known: ${S.assets.icons.length}. Maps known: ${S.assets.maps.length}. ${S.assets.fresh ? 'Up to date.' : 'Using built-in data.'} Unofficial fan tool, not endorsed by Riot Games or Twitch. Agent images come from valorant-api.com.`)]);
 }
 

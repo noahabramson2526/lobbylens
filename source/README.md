@@ -31,6 +31,10 @@ Any static HTTPS host works the same way.
 - **Still checking**: everything fits so far, but somebody was dead at every look. The next round start decides. Looks with dead players can add up to a yes only once all ten agents have been seen, or when the same places stay empty for four rounds or more, which means something covers them.
 - Score, match time and map only change the percentage.
 
+### Your answers
+
+Right and Wrong on a result are stored on the phone (`book.js`), never sent anywhere. Wrong hides the streamer for that match. Right, or Remember, puts the streamer on a list that is asked for directly and checked first in every scan. Settings compares the percentages the app gave with your answers.
+
 New agents and maps are picked up from valorant-api.com once a day. The scenery check knows the seven maps of the rotation of December 2026 (Abyss, Bind, Corrode, Haven, Lotus, Summit, Sunset); other maps need a visible minimap. After a rotation change, retrain it with `npm run train -- frames` (see `tools/train_scene.py`).
 
 ## Build and test
