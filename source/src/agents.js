@@ -21,13 +21,13 @@ function shrink(rgba, w, h, t) {
 }
 
 /** Build one bank at resolution t. bank.sets[mirror][k] = {idx, w, f}: active samples, weights, filter. */
-export function buildBank(icons, t = 24) {
+export function buildBank(icons, t = 24, rows = 1) { // rows < 1 keeps only the upper part of each portrait
   const bank = { t, K: icons.length, names: icons.map(i => i.name), sets: [[], []] };
   for (const ic of icons) {
     const s = shrink(ic.rgba, ic.w, ic.h, t);
     for (let m = 0; m < 2; m++) {
       const idx = [], w = [], v = []; let sw = 0;
-      for (let y = 0; y < t; y++) for (let x = 0; x < t; x++) {
+      for (let y = 0; y < t * rows; y++) for (let x = 0; x < t; x++) {
         const src = (y * t + (m ? t - 1 - x : x)) * 4, a = s[src + 3]; if (a <= 0.5) continue;
         idx.push((y * t + x) * 3); w.push(a * a); sw += a * a; v.push(s[src], s[src + 1], s[src + 2]);
       }

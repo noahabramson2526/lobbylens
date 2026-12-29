@@ -55,13 +55,13 @@ async function onPhoto(file) {
     const b = blank(); b.from = 'photo'; if (fresh) { b.t0 = Math.min(now, shot); b.t0Sure = !!exifTime(buf) || age < 12e4; }
     const strip = await S.pool.run('strip', {});
     if (strip && strip.left.length + strip.right.length >= 4) { // a mid-game screenshot
-      b.teams = [strip.left, strip.right].map(s => [0, 1, 2, 3, 4].map(i => s[i] ? { agent: s[i].agent, state: s[i].sure ? 'sure' : 'check' } : null)); b.score = strip.score; b.kind = 'hud';
+      b.teams = [strip.left, strip.right].map(s => [0, 1, 2, 3, 4].map(i => s[i] ? { agent: s[i].agent, state: s[i].sure ? 'sure' : 'check' } : null)); b.score = strip.score; b.kind = 'hud'; if (strip.map) { b.map = strip.map.map; b.mapSure = strip.map.sure; } b.gaps = strip.hidden[0] + strip.hidden[1] ? strip.clean ? ' (the others are covered in the picture)' : ' (the others are dead or covered)' : ' (dead players are not shown)';
     } else {
       const r = await readPhoto((job, arg, j) => job === 'squeeze' ? S.pool.all(job, arg) : S.pool.run(job, arg, j || 0), S.pool.w.length);
       if (r) { b.kind = r.kind; b.teams = r.teams.map(t => t.map(s => { const q = grade(s); return q === 'none' ? null : { agent: s.agent, state: q === 'sure' && (r.locked || r.kind === 'hud' || s.score > .86) ? 'sure' : 'check' }; })); dedupe(b); { const m = r.map; if (m && m.score > .3) { b.map = m.map; b.mapSure = m.sure; } } }
     }
     S.pool.all('drop', {}); const got = b.teams.flat().filter(Boolean).length; S.board = b;
-    S.note = !got ? 'I couldn’t find any agent portraits. Retake the photo straight on, with the whole screen in frame, or add the agents by hand.' : got < 10 ? `Found ${got} of 10 agents${b.kind === 'hud' ? ' (only living players are shown during a round)' : ''}. Add any you know; six is enough to search.` : b.teams.flat().some(s => s.state === 'check') ? 'Check the players marked in yellow.' : '';
+    S.note = !got ? 'I couldn’t find any agent portraits. Retake the photo straight on, with the whole screen in frame, or add the agents by hand.' : got < 10 ? `Found ${got} of 10 agents${b.gaps || (b.kind === 'hud' ? ' (dead players are not shown)' : '')}. Add any you know; six is enough to search.` : b.teams.flat().some(s => s.state === 'check') ? 'Check the players marked in yellow.' : '';
     if (got && !fresh && b.kind !== 'hud') S.note += ' This photo looks old, so match time is ignored. Set it below if you know it.';
   } catch (e) { console.error(e); S.note = 'That image could not be opened. Try a JPEG, PNG or HEIC photo.'; }
   S.busy = ''; keep(); render();
@@ -88,11 +88,15 @@ function card(x) {
   let c = cards.get(x.id); if (!c) { const img = h('img', { alt: '', width: 640, height: 360, decoding: 'async' }); c = { shot: 0, img, root: h('article', { class: 'card' }) }; cards.set(x.id, c); }
   const e = x.ev, T = S.scan.target, url = 'https://www.twitch.tv/' + encodeURIComponent(x.login); if (x.at - c.shot > 20000 || !c.shot) { c.shot = x.at; const v = (Math.floor(x.at / 1000) % 60) * 2; c.img.src = frameUrl(x.login, 640 + v, 360 + v); }
   const lit = [new Set(e.swapped ? e.hits[1] : e.hits[0]), new Set(e.swapped ? e.hits[0] : e.hits[1])], row = k => h('div', { class: 'ev ' + (k ? 'foe' : 'own') }, T.teams[k].map(a => a == null ? h('span', { class: 'q' }, '?') : portrait(a, k === 1, lit[k].has(a) ? '' : 'dim')));
-  const pct = Math.min(99, Math.round(e.p * 100)), facts = [`${e.matched} of ${T.teams.flat().filter(a => a != null).length} agents seen, none conflict${e.soft.length ? ` (${e.soft.length} unclear)` : ''}`,
-    e.map ? (T.map ? (e.map.name === T.map ? `Map matches: ${e.map.name}` : `Map reads ${e.map.name}`) : `Map on stream: ${e.map.name}`) : 'Map not visible on stream', e.score ? `Stream score ${(e.swapped ? [e.score[1], e.score[0]] : e.score).join('–')}${T.t0 ? ', fits the match time' : ''}` : null];
-  c.root.className = 'card ' + label(e.p).toLowerCase().replace(' ', '-'); c.root.replaceChildren(
+  const open = e.status === 'open', pct = Math.min(99, Math.round(e.p * 100)), f = e.full, v = e.view, cov = f ? 10 - f.n : 0, dead = v ? v.dead[0] + v.dead[1] : 0, plural = (n, w) => `${n} ${w}${n === 1 ? '' : 's'}`;
+  const facts = [
+    open ? f ? `${plural(e.matched, 'agent')} seen so far, none conflict` : `${plural(e.matched, 'agent')} seen so far, none conflict. Somebody was dead at every look` : !f || e.all && f.n < 10 ? 'All 10 agents match, seen over several looks' : `${e.fullHit} of ${f.n} visible agents match${cov ? `, ${plural(cov, 'player')} covered on stream` : ', nobody dead'}${e.soft.length ? ` (${e.soft.length} unclear)` : ''}`,
+    open && dead ? `Last look: ${plural(dead, 'player')} dead` : null,
+    e.map ? `${e.mapFit === false ? 'Map does not fit: ' : e.mapFit ? 'Map matches: ' : 'Map on stream: '}${e.map.name}${e.map.by === 'scene' ? ' (from the scenery)' : ''}` : 'Map not recognised yet',
+    e.score ? `Stream score ${(e.swapped ? [e.score[1], e.score[0]] : e.score).join('–')}${e.scoreFit === true ? ', fits the match time' : e.scoreFit === false ? ', does not fit the match time' : ''}` : null];
+  c.root.className = 'card ' + (open ? 'open' : label(e.p).toLowerCase().replace(' ', '-')); c.root.replaceChildren(
     h('a', { class: 'shot', href: url, target: '_blank', rel: 'noopener', 'aria-label': `Watch ${x.name} on Twitch` }, c.img, h('span', { class: 'age' }, 'Checked ' + ago(x.at))),
-    h('div', { class: 'top' }, h('div', {}, h('h3', {}, x.name), h('p', {}, `${e.swapped ? 'Enemy team' : 'Your team'} · ${lang(x.lang)} · ${x.viewers.toLocaleString()} watching`)), h('div', { class: 'conf' }, h('strong', {}, label(e.p)), h('span', {}, pct < 1 ? '<1%' : `about ${pct}%`))),
+    h('div', { class: 'top' }, h('div', {}, h('h3', {}, x.name), h('p', {}, `${e.swapped ? 'Enemy team' : 'Your team'} · ${lang(x.lang)} · ${x.viewers.toLocaleString()} watching`)), h('div', { class: 'conf' }, h('strong', {}, open ? 'Checking' : label(e.p)), h('span', {}, open ? `${e.matched} fit so far` : pct < 1 ? '<1%' : `about ${pct}%`))),
     h('div', { class: 'evs' }, row(0), row(1)), h('ul', {}, facts.filter(Boolean).map(f => h('li', {}, f))), h('a', { class: 'btn watch', href: url, target: '_blank', rel: 'noopener' }, 'Watch on Twitch'));
   return c.root;
 }
@@ -101,9 +105,9 @@ function live() {
   $('#bar').style.width = (c.listed ? pc : Math.min(pc, 95)) + '%'; $('#bar').parentElement.setAttribute('aria-valuenow', pc); $('#count').textContent = `Scanned ${c.done.toLocaleString()} / ${c.total.toLocaleString()} streamers`;
   $('#sub').textContent = !s.running ? 'Stopped.' : !c.total ? (s.error ? '' : 'Getting the list of live streams from Twitch…') : !c.listed ? 'Still loading the list…' : c.done < c.total ? '' : c.watch ? `Everyone checked. Re-checking ${c.watch.toLocaleString()} that could still match.` : 'Everyone checked.';
   const err = $('#err'); err.hidden = !s.error; if (s.error) err.replaceChildren(h('p', {}, s.error.message || 'Something went wrong.'), h('button', { type: 'button', class: 'btn', onclick: () => s.error instanceof AuthError ? connect(go) : go() }, s.error instanceof AuthError ? 'Connect Twitch' : 'Try again'));
-  const good = m.filter(x => x.ev.p >= .25), weak = m.filter(x => x.ev.p < .25), sec = (t, l, note) => l.length ? [h('h2', {}, t), note ? h('p', { class: 'hint' }, note) : null, ...l.map(card)] : [];
-  box.replaceChildren(...[...sec(good.length === 1 ? 'Likely in your match' : `Likely in your match (${good.length})`, good), ...sec('Weak matches', weak, 'At least six agents fit and nothing conflicts, but popular line-ups can look alike. These firm up or disappear as more rounds are seen.'),
-    !m.length && c.total && c.done >= c.total && c.listed ? h('p', { class: 'none' }, 'Nobody streaming your match so far. Most matches have no streamer in them. Keep this open and it will keep checking.') : null].filter(Boolean));
+  const good = m.filter(x => x.ev.p >= .25), weak = m.filter(x => x.ev.p < .25), wait = s.open().slice(0, 6), sec = (t, l, note) => l.length ? [h('h2', {}, t), note ? h('p', { class: 'hint' }, note) : null, ...l.map(card)] : [];
+  box.replaceChildren(...[...sec(good.length === 1 ? 'Likely in your match' : `Likely in your match (${good.length})`, good), ...sec('Weak matches', weak, 'Every visible agent fits, but popular line-ups can look alike. These firm up or disappear as more agents are seen.'), ...sec('Still checking', wait, 'Nothing conflicts so far, but not everyone was alive when we looked. The next round start decides.'),
+    !m.length && !wait.length && c.total && c.done >= c.total && c.listed ? h('p', { class: 'none' }, 'Nobody streaming your match so far. Most matches have no streamer in them. Keep this open and it will keep checking.') : null].filter(Boolean));
 }
 function scanView() {
   const b = S.board; return [h('section', { class: 'mini' }, h('div', { class: 'ev own' }, b.teams[0].map(s => s ? portrait(s.agent) : h('span', { class: 'q' }, '?'))), h('div', { class: 'm' }, b.map || 'Map ?'), h('div', { class: 'ev foe' }, b.teams[1].map(s => s ? portrait(s.agent, true) : h('span', { class: 'q' }, '?'))), h('button', { type: 'button', class: 'plain', onclick: () => { S.view = 'edit'; render(); } }, 'Edit')),
