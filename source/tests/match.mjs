@@ -52,4 +52,6 @@ r=run([[ALL,60]],TD);ok(r.status=='match'&&r.matched==9,'wrong doubtful board ag
 r=run([[ALL,60]],{...TD,sure:[[true,true,true,true,true],[true,true,true,true,true]]});ok(r.status=='conflict','wrong confirmed board agent rejects');
 r=run([[ob([0,8,2,3,4],R,[0,0]),60]],TD);ok(r.status=='conflict','one doubtful place excuses only one agent');
 r=run([[ob(R,L,[0,0]),60]],TD);ok(r.status=='match'&&r.swapped,'doubtful place with reversed teams');
+// --- what is known about the streamer moves the percentage, never the verdict
+for (const [o, dt] of [[ALL, 60], [ob([0, 1], R, null, { hidden: [3, 0] }), 60], [ob([0, 1, 2, 3], R, [1, 0]), 150], [ob([0], [20], [1, 0]), 150]]) { const t = new Track(); t.add(o, now + dt * 1000); const [a, b, c] = [-2, 0, 1.5].map(x => evaluate(T, t, pop, 7, x)); ok(a.status === b.status && b.status === c.status && a.p <= b.p && b.p <= c.p, 'fit never changes the verdict'); }
 console.log(n,'rule tests passed; p(10 agents)=',run([[ALL,60]]).p.toFixed(3),'p(7 visible)=',run([[ob([0,1],R,null,{hidden:[3,0]}),60]]).p.toFixed(3));

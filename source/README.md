@@ -31,6 +31,10 @@ Any static HTTPS host works the same way.
 - **Still checking**: everything fits so far, but somebody was dead at every look. The next round start decides. Looks with dead players can add up to a yes only once all ten agents have been seen, or when the same places stay empty for four rounds or more, which means something covers them.
 - Score, match time and map only change the percentage.
 
+### About you
+
+Region and language (`fit.js`) decide who is checked first and shift the percentage slightly. They never rule anyone in or out, and with nothing set the app behaves as before. Twitch has no region field, so region is judged from the language of the stream and its title, plus words such as "EU" or "1PM EST". The weights are judgement, not measured rates. With North America set, streams with a non-English title are checked last.
+
 ### Your answers
 
 Right and Wrong on a result are stored on the phone (`book.js`), never sent anywhere. Wrong hides the streamer for that match. Right, or Remember, puts the streamer on a list that is asked for directly and checked first in every scan. Settings compares the percentages the app gave with your answers.

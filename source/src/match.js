@@ -80,12 +80,13 @@ export function scoreCheck(target, score, t, swapped) {
   return { fit: true, weight: expect - R > 5 ? -.7 : Math.log(24 / width) };
 }
 
-/** Evaluate one stream. status: match (yes) | open | conflict (no) | none (no HUD seen yet) */
-export function evaluate(target, tr, pop, nMaps = 7) {
+/** extra: log weight from what is known about the streamer (fit.js); like score, time and map it only moves the percentage.
+ *  Evaluate one stream. status: match (yes) | open | conflict (no) | none (no HUD seen yet) */
+export function evaluate(target, tr, pop, nMaps = 7, extra = 0) {
   if (!tr.own.size && !tr.foe.size) return { status: 'none', matched: 0, p: 0 };
   const [A, B] = target.teams, [sA, sB] = target.sure || [], best = decisive(tr), n = orient(tr, best, A, B, pop, sA, sB), s = orient(tr, best, B, A, pop, sB, sA), key = x => x.matched - 3 * x.hard.length - x.soft.length;
   const swapped = key(s) > key(n), r = swapped ? s : n; let lr = r.logLR - Math.LN2; // two orientations were tried
-  lr -= 1.6 * r.soft.length;
+  lr += extra - 1.6 * r.soft.length;
   let mapFit = null; const m = tr.map; if (m && target.map) { mapFit = m.name === target.map; const w = m.sure ? 1 : .5; lr += mapFit ? w * Math.log(nMaps) : -(m.sure ? (target.mapSure === false ? 1.6 : m.by === 'scene' ? 2.5 : 4) : .8); }
   const sc = scoreCheck(target, tr.score, tr.scoreT, swapped); lr += sc.weight;
   const o = Math.exp(Math.min(40, lr)) * PRIOR, p = o / (1 + o);

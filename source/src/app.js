@@ -6,6 +6,7 @@ import { readPhoto, grade } from './photo.js';
 import { label, MIN_MATCHED } from './match.js';
 import { exifTime } from './exif.js';
 import { book } from './book.js';
+import { REGIONS, LANGS, name as langName } from './fit.js';
 import WORKER from 'worker-source';
 
 const $ = s => document.querySelector(s);
@@ -73,7 +74,7 @@ function dedupe(b) { for (const t of b.teams) { const seen = new Map(); t.forEac
 /* ---------- scanning ---------- */
 let lock = null;
 async function awake(on) { try { if (on && !lock && 'wakeLock' in navigator) { lock = await navigator.wakeLock.request('screen'); lock.addEventListener('release', () => { lock = null; }); } else if (!on && lock) { await lock.release(); lock = null; } } catch {} }
-function begin(t) { stop(); S.ctl = new AbortController(); S.scan = new Scanner({ pool: S.pool, twitch, K: S.assets.icons.length, rates: S.assets.icons.map(i => RATES[i.name]), small: ls.get('ll.small', false), parallel: 7 * S.pool.w.length, known: Object.keys(book.known), onUpdate: soon }); S.scan.onMatch = () => { if (navigator.vibrate) navigator.vibrate(60); }; if (t) S.scan.setTarget(t); S.scan.start(S.ctl.signal); }
+function begin(t) { stop(); S.ctl = new AbortController(); S.scan = new Scanner({ pool: S.pool, twitch, K: S.assets.icons.length, rates: S.assets.icons.map(i => RATES[i.name]), small: ls.get('ll.small', false), parallel: 7 * S.pool.w.length, known: Object.keys(book.known), me: ls.get('ll.me', null), onUpdate: soon }); S.scan.onMatch = () => { if (navigator.vibrate) navigator.vibrate(60); }; if (t) S.scan.setTarget(t); S.scan.start(S.ctl.signal); }
 function stop() { if (S.ctl) S.ctl.abort(); S.ctl = null; S.scan = null; awake(false); }
 function go() {
   if (!twitch.connected) return connect(go); if (known() < MIN_MATCHED) return; S.view = 'scan'; S.note = ''; const t = target();
@@ -94,6 +95,7 @@ function card(x) {
     open ? f ? `${plural(e.matched, 'agent')} seen so far, none conflict` : `${plural(e.matched, 'agent')} seen so far, none conflict. Somebody was dead at every look` : !f || e.all && f.n < 10 ? 'All 10 agents match, seen over several looks' : `${e.fullHit} of ${f.n} visible agents match${cov ? `, ${plural(cov, 'player')} covered on stream` : ', nobody dead'}${e.soft.length ? ` (${e.soft.length} unclear)` : ''}`,
     open && dead ? `Last look: ${plural(dead, 'player')} dead` : null,
     e.map ? `${e.mapFit === false ? 'Map does not fit: ' : e.mapFit ? 'Map matches: ' : 'Map on stream: '}${e.map.name}${e.map.by === 'scene' ? ' (from the scenery)' : ''}` : 'Map not recognised yet',
+    ...x.fit.why.map(([, t]) => t),
     e.score ? `Stream score ${(e.swapped ? [e.score[1], e.score[0]] : e.score).join('–')}${e.scoreFit === true ? ', fits the match time' : e.scoreFit === false ? ', does not fit the match time' : ''}` : null];
   const my = book.mark(S.board.id, x.id), kept = book.has(x.id), was = book.before(x.id, S.board.id);
   if (was.n) facts.unshift(`In your match ${was.n === 1 ? 'once' : `${was.n} times`} before, last on ${new Date(was.t).toLocaleDateString(undefined, { day: 'numeric', month: 'short' })}`);
@@ -133,7 +135,7 @@ function timeRow() {
 function editView() {
   const n = known(), input = h('input', { type: 'file', accept: 'image/*', id: 'file', onchange: e => { onPhoto(e.target.files[0]); e.target.value = ''; } });
   return [h('section', { class: 'shoot' }, h('label', { class: 'btn main' + (S.busy ? ' off' : ''), for: 'file' }, S.busy || (n ? 'Use another photo' : 'Photograph loading screen')), input, S.busy ? h('div', { class: 'track' }, h('i', { class: 'run' })) : null, h('p', { class: 'hint' }, S.note || (n ? '' : 'Take a photo or pick a screenshot of the screen that shows both teams. Or tap the players below to add them by hand.'))),
-    board(), n ? timeRow() : null, h('div', { class: 'foot stick' }, h('button', { type: 'button', class: 'btn main', disabled: n < MIN_MATCHED || !!S.busy, onclick: go }, n < MIN_MATCHED ? `Add ${MIN_MATCHED - n} more agent${MIN_MATCHED - n > 1 ? 's' : ''}` : 'Find streamers')), twitch.connected ? null : h('button', { type: 'button', class: 'plain', onclick: () => connect() }, 'Connect Twitch (one time)')];
+    board(), n ? timeRow() : null, h('div', { class: 'time' }, h('div', {}, h('strong', {}, 'About you'), h('span', {}, mine() || 'Not set. Add it to find people faster')), h('div', { class: 'step' }, h('button', { type: 'button', onclick: about }, mine() ? 'Change' : 'Set'))), h('div', { class: 'foot stick' }, h('button', { type: 'button', class: 'btn main', disabled: n < MIN_MATCHED || !!S.busy, onclick: go }, n < MIN_MATCHED ? `Add ${MIN_MATCHED - n} more agent${MIN_MATCHED - n > 1 ? 's' : ''}` : 'Find streamers')), twitch.connected ? null : h('button', { type: 'button', class: 'plain', onclick: () => connect() }, 'Connect Twitch (one time)')];
 }
 function render() { const y = scrollY; $('#app').replaceChildren(...(S.view === 'scan' ? scanView() : editView()).filter(Boolean)); if (S.view === 'scan') live(); scrollTo(0, y); }
 
@@ -149,7 +151,14 @@ function connect(then) {
   const step2 = async () => { err.hidden = true; box.replaceChildren(h('p', {}, 'Asking Twitch for a code…')); try { const b = await twitch.begin(); box.replaceChildren(h('p', {}, 'Approve this code on Twitch. LobbyLens asks for no permissions; it can only read public stream lists.'), h('p', { class: 'code' }, b.code), h('a', { class: 'btn main', href: b.url, target: '_blank', rel: 'noopener' }, 'Open Twitch'), h('p', { class: 'hint' }, 'Come back here afterwards; this page notices by itself. If the Twitch app opens instead of a web page, go to twitch.tv/activate in Safari and type the code.')); if (await b.wait(ctl.signal)) { d.close(); render(); then && then(); } } catch (e) { step1(); fail(e instanceof AuthError ? e.message : 'Could not reach Twitch. Check your connection.'); } };
   const d = sheet('Connect Twitch', box, () => ctl.abort()); twitch.clientId ? step2() : step1();
 }
-const VERSION = '1.2';
+const VERSION = '1.3';
+const mine = () => { const m = ls.get('ll.me', null) || {}; return [m.region && REGIONS[m.region], m.lang && langName(m.lang)].filter(Boolean).join(' · '); };
+/** Your region and language. Both optional; clearing them brings back the plain order. */
+function about() {
+  const m = ls.get('ll.me', null) || {}, pick = (k, title, opts) => h('div', { class: 'row' }, h('label', { for: 'me-' + k }, h('strong', {}, title)), h('select', { id: 'me-' + k, onchange: e => { m[k] = e.target.value || null; ls.set('ll.me', m); if (S.scan) S.scan.setMe({ ...m }); } }, h('option', { value: '' }, 'Not set'), opts.map(([v, t]) => h('option', { value: v, selected: m[k] === v }, t))));
+  sheet('About you', [h('p', { class: 'hint' }, 'Streamers who fit are checked first; the others go last. Nobody is skipped, and this only shifts the percentage a little.'),
+    pick('region', 'Region', Object.entries(REGIONS)), pick('lang', 'Language', LANGS.map(l => [l, langName(l)]))], () => { if (S.view === 'edit') render(); });
+}
 function people() {
   const box = h('div'), draw = () => { const l = Object.entries(book.known).sort((a, b) => b[1].t - a[1].t); box.replaceChildren(l.length ? h('p', { class: 'hint' }, 'When they are live, they are checked first.') : h('p', { class: 'hint' }, 'Nobody yet. Tap Remember on a result, or mark it right.'),
     ...l.map(([id, k]) => { const n = book.before(id).n; return h('div', { class: 'row' }, h('div', {}, h('strong', {}, k.name), h('span', {}, n ? `In your match ${n === 1 ? 'once' : n + ' times'}` : 'Remembered')), h('button', { type: 'button', class: 'btn quiet', onclick: () => { book.remember({ id }, false); draw(); if (S.view === 'scan') live(); } }, 'Forget')); })); }; draw(); sheet('Remembered streamers', box);
@@ -157,7 +166,8 @@ function people() {
 function settings() {
   const sm = h('input', { type: 'checkbox', id: 'sm', checked: ls.get('ll.small', false), onchange: e => ls.set('ll.small', e.target.checked) });
   const q = book.tally, kn = Object.keys(book.known).length;
-  const d = sheet('Settings', [h('div', { class: 'row' }, h('label', { for: 'sm' }, h('strong', {}, 'Use less data'), h('span', {}, 'Smaller previews. Slightly less reliable on blurry streams.')), sm),
+  const d = sheet('Settings', [h('div', { class: 'row' }, h('div', {}, h('strong', {}, 'About you'), h('span', {}, mine() || 'Not set')), h('button', { type: 'button', class: 'btn quiet', onclick: () => { d.close(); about(); } }, mine() ? 'Change' : 'Set')),
+    h('div', { class: 'row' }, h('label', { for: 'sm' }, h('strong', {}, 'Use less data'), h('span', {}, 'Smaller previews. Slightly less reliable on blurry streams.')), sm),
     h('div', { class: 'row' }, h('div', {}, h('strong', {}, 'Twitch'), h('span', {}, twitch.connected ? 'Connected' : 'Not connected')), h('button', { type: 'button', class: 'btn quiet', onclick: () => { d.close(); if (twitch.connected) { twitch.disconnect(); stop(); S.view = 'edit'; render(); } else connect(); } }, twitch.connected ? 'Disconnect' : 'Connect')), twitch.clientId ? h('div', { class: 'row' }, h('div', {}, h('strong', {}, 'Client ID'), h('span', {}, twitch.clientId)), h('button', { type: 'button', class: 'btn quiet', onclick: () => { d.close(); twitch.clientId = ''; stop(); S.view = 'edit'; render(); connect(); } }, 'Change')) : null,
     h('div', { class: 'row' }, h('div', {}, h('strong', {}, 'Remembered streamers'), h('span', {}, kn ? `${kn}, checked first when live` : 'None yet')), h('button', { type: 'button', class: 'btn quiet', onclick: () => { d.close(); people(); } }, 'Show')),
     q.right + q.wrong ? h('div', { class: 'row' }, h('div', {}, h('strong', {}, 'Your answers'), h('span', {}, `${q.right} right, ${q.wrong} wrong.${q.n ? ` The app gave these ${Math.round(q.said * 100)}% on average; ${Math.round(q.was * 100)}% were right.` : ''}${q.n && q.n < 20 ? ' Too few to judge yet.' : ''}`))) : null,

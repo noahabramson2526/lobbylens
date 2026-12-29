@@ -3,6 +3,7 @@
 // while bandwidth and battery use fall sharply.
 import { Track, Popularity, evaluate } from './match.js';
 import { addLook, sceneVerdict, solidMaps } from './scene.js';
+import { fit } from './fit.js';
 
 const CDN = 'https://static-cdn.jtvnw.net/previews-ttv/live_user_';
 /** Unusual sizes make Twitch render a current frame instead of serving a preview cached for up to five minutes. */
@@ -13,7 +14,7 @@ const SIZES = 90; // distinct sizes; our own cached copies expire long before th
 const STALE = 45000; // a picture older than this is a cached copy that somebody else asked for
 
 export class Scanner {
-  constructor({ pool, twitch, K, rates, onUpdate, small = false, parallel = 28, known = [] }) { Object.assign(this, { pool, twitch, onUpdate, small, parallel }); this.known = new Set(known); // known: ids of streamers you remember
+  constructor({ pool, twitch, K, rates, onUpdate, small = false, parallel = 28, known = [], me = null }) { Object.assign(this, { pool, twitch, onUpdate, small, parallel }); this.known = new Set(known); this.me = me; // known: ids of streamers you remember
     this.pop = new Popularity(K, rates); this.s = new Map(); this.target = null; this.reset(); }
   reset() { this.s.clear(); this.done = 0; this.total = 0; this.listed = false; this.running = false; this.error = null; this.bytes = 0; this.frames = 0; this.gone = 0; this.stale = 0; this.t0 = 0; this.firstPass = 0; }
   get counts() { let live = 0, watch = 0; for (const x of this.s.values()) { if (!x.out) live++; if (!x.out && x.n && x.next < Infinity) watch++; } return { done: this.done, total: this.total, listed: this.listed, watch }; }
@@ -26,7 +27,7 @@ export class Scanner {
   }
   async _list(again) {
     try {
-      await this.twitch.streams(page => { for (const u of page) { if (this.s.has(u.user_id)) continue; this.s.set(u.user_id, { id: u.user_id, login: u.user_login, name: u.user_name, lang: u.language, viewers: u.viewer_count, title: u.title, tr: new Track(), n: 0, miss: 0, fail: 0, next: 0, ev: null }); this.total++; } this.onUpdate(); }, this.signal, { first: [...this.known] });
+      await this.twitch.streams(page => { for (const u of page) { if (this.s.has(u.user_id)) continue; this.s.set(u.user_id, { id: u.user_id, login: u.user_login, name: u.user_name, lang: u.language, viewers: u.viewer_count, title: u.title, tags: u.tags, tr: new Track(), n: 0, miss: 0, fail: 0, next: 0, ev: null, fit: fit({ lang: u.language, title: u.title, tags: u.tags }, this.me) }); this.total++; } this.onUpdate(); }, this.signal, { first: [...this.known], lang: this.me && this.me.lang });
       this.listed = true; this.error = null;
     } catch (e) { if (!again) this.error = e; if (!again && !this.s.size) this.listed = true; }
     this.onUpdate();
@@ -36,7 +37,7 @@ export class Scanner {
 
   _pick() {
     const now = Date.now(); let best = null, bp = -1;
-    for (const x of this.s.values()) { if (x.busy || x.out || x.next > now) continue; const p = !x.n ? (this.known.has(x.id) ? 8 : 5) + (x.fail ? -1 : 0) : x.ev && x.ev.status === 'match' ? 9 : x.ev && x.ev.status === 'open' ? 3 + x.ev.matched * .4 : 1; if (p > bp) { bp = p; best = x; if (p >= 9) break; } }
+    for (const x of this.s.values()) { if (x.busy || x.out || x.next > now) continue; const p = !x.n ? (this.known.has(x.id) ? 8 : x.fit.w < -.5 ? 2 + x.fit.w * .3 : 5 + x.fit.w * .5) + (x.fail ? -1 : 0) : x.ev && x.ev.status === 'match' ? 9 : x.ev && x.ev.status === 'open' ? 3 + x.ev.matched * .4 : 1; if (p > bp) { bp = p; best = x; if (p >= 9) break; } }
     return best;
   }
   async _loop() {
@@ -60,12 +61,14 @@ export class Scanner {
     if (had > x.tr.own.size + x.tr.foe.size) { x.tr.pown = x.tr.pfoe = 0; x.mapTries = 0; x.scene = null; }
     this._judge(x, Date.now()); this.onUpdate();
   }
+  /** Your region and language changed. */
+  setMe(me) { this.me = me; for (const x of this.s.values()) x.fit = fit(x, me); if (this.target) this.setTarget(this.target); }
   /** You said this streamer is not in your match: stop looking at them until you undo it or start a new match. */
   dismiss(id, on) { const x = this.s.get(id); if (!x) return; x.no = on; if (on) x.next = Infinity; else { x.out = false; x.next = 0; if (x.n) this._judge(x, Date.now()); } this.onUpdate(); }
   _judge(x, now) {
     if (x.no) { x.next = Infinity; return; }
     if (!this.target) { x.next = x.tr.own.size + x.tr.foe.size >= 10 ? now + 60000 : now + 25000 * (1 + x.miss); return; }
-    const was = x.ev && x.ev.status, ev = x.ev = evaluate(this.target, x.tr, this.pop);
+    const was = x.ev && x.ev.status, ev = x.ev = evaluate(this.target, x.tr, this.pop, 7, x.fit.w);
     if (ev.status === 'match') { x.next = now + (ev.p > .97 && ev.seen > 3 ? 40000 : 12000); if (was !== 'match') { x.found = x.found || now; this.onMatch && this.onMatch(x); } }
     // open: look often enough to catch the start of a round, when everybody is alive and all agents are shown
     else if (ev.status === 'open') x.next = now + (ev.matched >= 4 ? 9000 : 16000) + x.miss * 9000;
@@ -89,7 +92,7 @@ export class Scanner {
         const W = 1280 + v, h = Math.round(W * 9 / 16), q = await this.pool.run('minimap', { url: frameUrl(x.login, W, h), h, stretch: x.stretch || 1 });
         if (q) { this.bytes += q.bytes; if (q.map && q.map.sure && same(q)) tr.map = { name: q.map.map, sure: true, by: 'minimap', score: q.map.score }; }
       }
-      if (tr.map && this.target && same()) { x.ev = evaluate(this.target, tr, this.pop); this.onUpdate(); }
+      if (tr.map && this.target && same()) { x.ev = evaluate(this.target, tr, this.pop, 7, x.fit.w); this.onUpdate(); }
     } catch {} finally { x.mapBusy = false; }
   }
   _drop(x) { x.next = Infinity; if (x.ev) x.ev = { ...x.ev, status: 'none' }; }
