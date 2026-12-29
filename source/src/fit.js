@@ -1,16 +1,21 @@
 // How likely is it that a streamer plays where you play, judged from what Twitch shows before looking at the stream?
 // It decides who is checked first and nudges the percentage. It never rules a stream in or out: Twitch has no region
-// field, and streamers leave their language on the default or write a wrong one. Rank counts least of all, because many
+// field, so region is judged from language, and streamers often leave the language setting on its default. Rank counts least of all, because many
 // titles state a goal, an old rank or a joke.
 
-export const REGIONS = { na: 'North America', latam: 'Latin America', br: 'Brazil', eu: 'Europe', ap: 'Asia Pacific', kr: 'Korea' };
-/** Languages offered in Settings. */
-export const LANGS = ['en', 'es', 'pt', 'fr', 'de', 'it', 'tr', 'pl', 'ru', 'ar', 'ja', 'ko', 'zh', 'id', 'th', 'vi', 'tl', 'hi'];
-// Languages normally streamed from each server region: first the usual ones, then ones that are not surprising.
+export const REGIONS = { am: 'Americas', emea: 'EMEA', asia: 'Asia' };
+// Languages derived from the region: checked first, checked next. Every other language goes last.
 const SPOKEN = {
-  na: ['en', ''], latam: ['es', 'en'], br: ['pt', 'en'], kr: ['ko', 'en'],
-  eu: ['en de fr tr es it pl ru', 'uk cs sk hu ro bg el sv no da fi nl pt ar sr hr lt lv et he ca'], ap: ['en ja zh th id vi tl hi ms', 'ko ta te bn ur']
+  am: ['en', 'es pt'],
+  emea: ['en fr de tr es it pl ru ar', 'pt uk cs sk hu ro bg el sv no da fi nl sr hr lt lv et he ca'],
+  asia: ['ja ko zh th id vi tl hi ms', 'en ta te bn ur']
 };
+/** Languages whose streams are listed first for a region. */
+export const firstLangs = r => SPOKEN[r] ? SPOKEN[r][0].split(' ') : [];
+/** One line for the settings, such as “English first, then Spanish and Portuguese”. */
+export const spoken = r => { const n = k => { const l = SPOKEN[r][k].split(' ').slice(0, 4).map(name), more = SPOKEN[r][k].split(' ').length > 4; return more ? l.join(', ') + ' and more' : l.length > 1 ? l.slice(0, -1).join(', ') + ' and ' + l[l.length - 1] : l[0]; }; return SPOKEN[r] ? `${n(0)} first` + (r === 'am' ? `, then ${n(1)}` : r === 'asia' ? ', then English' : '') : ''; };
+/** Settings saved by 1.3 and 1.4 had finer regions and a language. */
+export const upgrade = m => { if (!m) return null; const r = { na: 'am', latam: 'am', br: 'am', eu: 'emea', ap: 'asia', kr: 'asia' }[m.region] || (REGIONS[m.region] ? m.region : null); return { region: r, rank: m.rank || null }; };
 
 /* ---------- language of a title ---------- */
 const WORDS = { // short everyday words and stream phrases that point to one language
@@ -29,8 +34,8 @@ const plain = t => String(t || '').replace(/https?:\S+/g, ' ').replace(/[!#][\p{
 
 /* ---------- region named in title or tags ---------- */
 const PLACE = [
-  ['na', /\b(NA|NAE|NAW|USA|1?\d(:\d\d)?\s?[AP]M\s?(EST|PST|CST|MST|EDT|PDT))\b|\b(north ?america|american|canad(a|ian))\b/i, /\bna\b/], ['eu', /\b(EU|EUW|EUNE|CET|CEST|MENA)\b|\b(europe|british|scottish|irish|deutschland)\b/i, /\b(eu)\b/],
-  ['latam', /\b(LATAM|LAS|LAN)\b|\b(latino?america|m[eé]xico|argentina|chile|per[uú]|colombia)\b/i, /\b(las|lan)\b/], ['br', /\b(BR)\b|\bbra[sz]il(eiro|eira)?\b/i, /$^/], ['kr', /\b(KR)\b|\bkorea\b/i, /$^/], ['ap', /\b(APAC|OCE|SEA|SG|JP)\b|\b(philippines|filipino|indonesia|singapore|india|australia|taiwan|malaysia|asia)\b/i, /\bsea\b/]
+  ['am', /\b(NA|NAE|NAW|USA|1?\d(:\d\d)?\s?[AP]M\s?(EST|PST|CST|MST|EDT|PDT))\b|\b(north ?america|american|canad(a|ian))\b/i, /\bna\b/], ['emea', /\b(EMEA|EU|EUW|EUNE|CET|CEST|MENA)\b|\b(europe|british|scottish|irish|deutschland)\b/i, /\b(eu)\b/],
+  ['am', /\b(LATAM|LAS|LAN)\b|\b(latino?america|m[eé]xico|argentina|chile|per[uú]|colombia)\b/i, /\b(las|lan)\b/], ['am', /\b(BR)\b|\bbra[sz]il(eiro|eira)?\b/i, /$^/], ['asia', /\b(KR)\b|\bkorea\b/i, /$^/], ['asia', /\b(APAC|OCE|SEA|SG|JP)\b|\b(philippines|filipino|indonesia|singapore|india|australia|taiwan|malaysia|asia)\b/i, /\bsea\b/]
 ];
 function places(title, tags) {
   const out = new Set(); for (const [r, re, low] of PLACE) for (const s of [plain(title), ...tags]) { const m = re.exec(s); if (m && !low.test(m[0])) out.add(r); } // “na”, “las”, “eu” in small letters are ordinary words in other languages
@@ -53,17 +58,16 @@ export function rankOf(title, tags = []) {
 const re0 = () => NAMED.forEach(r => { r.lastIndex = 0; });
 
 /**
- * u: {lang, title, tags}, me: {region, lang, rank}. Returns {w, why}: w is a log weight, positive when the streamer fits you.
+ * u: {lang, title, tags}, me: {region, rank}. Returns {w, why}: w is a log weight, positive when the streamer fits you.
  */
 export function fit(u, me) {
-  if (!me || !me.region && !me.lang && !me.rank) return { w: 0, why: [] };
-  const why = [], tags = (u.tags || []).map(String), set = u.lang && u.lang !== 'other' ? u.lang.slice(0, 2) : null, said = titleLang(u.title), langs = [...new Set([said, set].filter(Boolean))]; let w = 0;
-  if (me.region) {
-    const [usual, fine] = SPOKEN[me.region].map(s => s.split(' ')), g = l => usual.includes(l) ? .5 : fine.includes(l) ? 0 : l === me.lang ? 0 : -1.4;
-    const l = said || set; if (l) { const v = g(l); w += v; if (v < 0) why.push([-1, `${said ? 'Title is in' : 'Streams in'} ${name(l)}, unusual for ${REGIONS[me.region]}`]); }
+  if (!me || !me.region && !me.rank) return { w: 0, why: [] };
+  const why = [], tags = (u.tags || []).map(String), set = u.lang && u.lang !== 'other' ? u.lang.slice(0, 2) : null, said = titleLang(u.title), l = said || set; let w = 0; // the title counts more: the setting is often left on English
+  if (SPOKEN[me.region]) {
+    const [first, next] = SPOKEN[me.region].map(s => s.split(' '));
+    if (l) { const v = first.includes(l) ? .8 : next.includes(l) ? -.2 : -1.4; w += v; if (v < -1) why.push([-1, `${said ? 'Title is in' : 'Streams in'} ${name(l)}, unusual for ${REGIONS[me.region]}`]); }
     const p = places(u.title, tags); if (p.size) { if (p.has(me.region)) { w += .6; why.push([1, `Says ${REGIONS[me.region]}`]); } else { w -= .8; why.push([-1, `Says ${[...p].map(r => REGIONS[r]).join(' or ')}`]); } }
   }
-  if (me.lang) { if (langs.includes(me.lang)) w += .4; else if (langs.length && !me.region) { w -= .6; why.push([-1, `Streams in ${name(langs[0])}`]); } }
   if (me.rank) { const r = rankOf(u.title, tags), mine = RANKS.indexOf(me.rank); if (r && mine >= 0) { const gap = Math.abs(r.r - mine), v = gap <= .5 ? .4 : gap <= 1.5 ? .25 : gap <= 2.5 ? 0 : -.45; w += v * (r.sure ? 1 : .6); if (v) why.push([Math.sign(v), `${r.sure ? 'Title' : 'Tag'} says ${RANKS[Math.round(r.r)]}${v < 0 ? `, far from ${me.rank}` : ''} (often out of date)`]); } }
   return { w: Math.max(-2, Math.min(1.5, w)), why };
 }

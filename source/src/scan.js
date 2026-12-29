@@ -3,7 +3,7 @@
 // while bandwidth and battery use fall sharply.
 import { Track, Popularity, evaluate } from './match.js';
 import { addLook, sceneVerdict, solidMaps } from './scene.js';
-import { fit } from './fit.js';
+import { fit, firstLangs } from './fit.js';
 
 const CDN = 'https://static-cdn.jtvnw.net/previews-ttv/live_user_';
 /** Unusual sizes make Twitch render a current frame instead of serving a preview cached for up to five minutes. */
@@ -27,7 +27,7 @@ export class Scanner {
   }
   async _list(again) {
     try {
-      await this.twitch.streams(page => { for (const u of page) { if (this.s.has(u.user_id)) continue; this.s.set(u.user_id, { id: u.user_id, login: u.user_login, name: u.user_name, lang: u.language, viewers: u.viewer_count, title: u.title, tags: u.tags, tr: new Track(), n: 0, miss: 0, fail: 0, next: 0, ev: null, fit: fit({ lang: u.language, title: u.title, tags: u.tags }, this.me) }); this.total++; } this.onUpdate(); }, this.signal, { first: [...this.known], lang: this.me && this.me.lang });
+      await this.twitch.streams(page => { for (const u of page) { if (this.s.has(u.user_id)) continue; this.s.set(u.user_id, { id: u.user_id, login: u.user_login, name: u.user_name, lang: u.language, viewers: u.viewer_count, title: u.title, tags: u.tags, tr: new Track(), n: 0, miss: 0, fail: 0, next: 0, ev: null, fit: fit({ lang: u.language, title: u.title, tags: u.tags }, this.me) }); this.total++; } this.onUpdate(); }, this.signal, { first: [...this.known], langs: firstLangs(this.me && this.me.region) });
       this.listed = true; this.error = null;
     } catch (e) { if (!again) this.error = e; if (!again && !this.s.size) this.listed = true; }
     this.onUpdate();
@@ -61,7 +61,7 @@ export class Scanner {
     if (had > x.tr.own.size + x.tr.foe.size) { x.tr.pown = x.tr.pfoe = 0; x.mapTries = 0; x.scene = null; }
     this._judge(x, Date.now()); this.onUpdate();
   }
-  /** Your region and language changed. */
+  /** Your region or rank changed. */
   setMe(me) { this.me = me; for (const x of this.s.values()) x.fit = fit(x, me); if (this.target) this.setTarget(this.target); }
   /** You said this streamer is not in your match: stop looking at them until you undo it or start a new match. */
   dismiss(id, on) { const x = this.s.get(id); if (!x) return; x.no = on; if (on) x.next = Infinity; else { x.out = false; x.next = 0; if (x.n) this._judge(x, Date.now()); } this.onUpdate(); }

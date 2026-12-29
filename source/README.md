@@ -33,7 +33,15 @@ Any static HTTPS host works the same way.
 
 ### About you
 
-Region and language (`fit.js`) decide who is checked first and shift the percentage slightly. They never rule anyone in or out, and with nothing set the app behaves as before. Twitch has no region field, so region is judged from the language of the stream and its title, plus words such as "EU" or "1PM EST". The weights are judgement, not measured rates. With North America set, streams with a non-English title are checked last. Rank is optional and counts least: it is read from titles and tags, goals and former ranks ("Road to Radiant", "ex Radiant") are ignored, and the result only moves the order and the percentage a little. Choose Not set to switch it off.
+Region (`fit.js`) decides who is checked first and shifts the percentage slightly. It never rules anyone in or out, and with nothing set the app behaves as before. Languages follow from the region:
+
+| Region | First | Next | Last |
+| --- | --- | --- | --- |
+| Americas | English | Spanish, Portuguese | everything else |
+| EMEA | English, French, German, Turkish, Spanish, Italian, Polish, Russian, Arabic | other European languages, Hebrew | everything else |
+| Asia | Japanese, Korean, Chinese, Thai, Indonesian, Vietnamese, Filipino, Hindi, Malay | English, Tamil, Telugu, Bengali, Urdu | everything else |
+
+Twitch has no region field, so region is judged from the language of the title, or of the stream when the title does not say, plus words such as "EU" or "1PM EST". The weights are judgement, not measured rates. Rank is optional and counts least: it is read from titles and tags, goals and former ranks ("Road to Radiant", "ex Radiant") are ignored, and the result only moves the order and the percentage a little. Choose Not set to switch it off.
 
 ### Your answers
 
