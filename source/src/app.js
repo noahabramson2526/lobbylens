@@ -6,7 +6,7 @@ import { readPhoto, grade } from './photo.js';
 import { label, MIN_MATCHED } from './match.js';
 import { exifTime } from './exif.js';
 import { book } from './book.js';
-import { REGIONS, LANGS, name as langName } from './fit.js';
+import { REGIONS, LANGS, RANKS, name as langName } from './fit.js';
 import WORKER from 'worker-source';
 
 const $ = s => document.querySelector(s);
@@ -151,13 +151,14 @@ function connect(then) {
   const step2 = async () => { err.hidden = true; box.replaceChildren(h('p', {}, 'Asking Twitch for a code…')); try { const b = await twitch.begin(); box.replaceChildren(h('p', {}, 'Approve this code on Twitch. LobbyLens asks for no permissions; it can only read public stream lists.'), h('p', { class: 'code' }, b.code), h('a', { class: 'btn main', href: b.url, target: '_blank', rel: 'noopener' }, 'Open Twitch'), h('p', { class: 'hint' }, 'Come back here afterwards; this page notices by itself. If the Twitch app opens instead of a web page, go to twitch.tv/activate in Safari and type the code.')); if (await b.wait(ctl.signal)) { d.close(); render(); then && then(); } } catch (e) { step1(); fail(e instanceof AuthError ? e.message : 'Could not reach Twitch. Check your connection.'); } };
   const d = sheet('Connect Twitch', box, () => ctl.abort()); twitch.clientId ? step2() : step1();
 }
-const VERSION = '1.3';
-const mine = () => { const m = ls.get('ll.me', null) || {}; return [m.region && REGIONS[m.region], m.lang && langName(m.lang)].filter(Boolean).join(' · '); };
-/** Your region and language. Both optional; clearing them brings back the plain order. */
+const VERSION = '1.4';
+const mine = () => { const m = ls.get('ll.me', null) || {}; return [m.region && REGIONS[m.region], m.lang && langName(m.lang), m.rank].filter(Boolean).join(' · '); };
+/** Your region, language and rank. Both optional; clearing them brings back the plain order. */
 function about() {
   const m = ls.get('ll.me', null) || {}, pick = (k, title, opts) => h('div', { class: 'row' }, h('label', { for: 'me-' + k }, h('strong', {}, title)), h('select', { id: 'me-' + k, onchange: e => { m[k] = e.target.value || null; ls.set('ll.me', m); if (S.scan) S.scan.setMe({ ...m }); } }, h('option', { value: '' }, 'Not set'), opts.map(([v, t]) => h('option', { value: v, selected: m[k] === v }, t))));
   sheet('About you', [h('p', { class: 'hint' }, 'Streamers who fit are checked first; the others go last. Nobody is skipped, and this only shifts the percentage a little.'),
-    pick('region', 'Region', Object.entries(REGIONS)), pick('lang', 'Language', LANGS.map(l => [l, langName(l)]))], () => { if (S.view === 'edit') render(); });
+    pick('region', 'Region', Object.entries(REGIONS)), pick('lang', 'Language', LANGS.map(l => [l, langName(l)])), pick('rank', 'Rank', RANKS.map(r => [r, r])),
+    h('p', { class: 'hint' }, 'Rank counts least, because many titles state a goal or an old rank. Choose Not set to switch it off.')], () => { if (S.view === 'edit') render(); });
 }
 function people() {
   const box = h('div'), draw = () => { const l = Object.entries(book.known).sort((a, b) => b[1].t - a[1].t); box.replaceChildren(l.length ? h('p', { class: 'hint' }, 'When they are live, they are checked first.') : h('p', { class: 'hint' }, 'Nobody yet. Tap Remember on a result, or mark it right.'),

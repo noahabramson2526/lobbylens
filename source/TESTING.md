@@ -1,4 +1,4 @@
-# Test report, version 1.1, 29 December 2026
+# Test report, versions 1.1 to 1.4, 29 December 2026
 
 "Real" means pictures taken from live Twitch streams that day. "Simulated" means generated or replayed data. "Tuned on" marks tests whose pictures also helped to set thresholds, so they show that nothing broke rather than how well new cases go.
 
@@ -38,13 +38,24 @@ The true map in these tests came from the app's minimap reader. Single frames ar
 | The same, 30 severe photos | 211 of 260 agents. 7 wrong and 19 guesses for covered players, all marked "please check" |
 | Mid-game screenshots (4) and photos (20, tuned on) | 40 of 40; 182 of 200 with 5 wrong |
 
+## Added in 1.2 to 1.4
+
+| Test | Result |
+| --- | --- |
+| Region, language and rank guesses, about 30 real stream titles and further made-up ones | 407 of 407 checks pass. The rules were written with these titles in view |
+| Verdict with the strongest weight for or against a streamer | Never changes. The percentage moves from 96% to between 76% and 99% with seven visible agents, and stays at 100% with ten |
+| Stand-in Twitch, 900 streams, North America and English set | All English streams looked at in the first quarter. A streamer who does not fit is still found |
+| Right, Wrong, Undo, Remember, tapped while the scan refreshes, Chrome and WebKit | Works; 21 of 21 quick taps counted |
+
+The weights are judgement. How much sooner this finds real streamers has not been measured.
+
 ## Reported by the owner
 
-Version 1.0 on a physical iPhone with a real Twitch sign-in found three streamers in the owner's match, all correct.
+Version 1.1 works on a physical iPhone. Version 1.0 on a physical iPhone with a real Twitch sign-in found three streamers in the owner's match, all correct.
 
 ## Not tested
 
-- Version 1.1 on a physical iPhone. WebKit on Linux is the same engine family as Safari but not the same build
+- Versions 1.2 to 1.4 on a physical iPhone or with a real Twitch sign-in. WebKit on Linux is the same engine family as Safari but not the same build
 - Battery use
 
 ## Known limits
