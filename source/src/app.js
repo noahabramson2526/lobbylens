@@ -35,6 +35,15 @@ const target = () => ({ teams: S.board.teams.map(t => t.map(s => s ? s.agent : n
 function keep() { ls.set('ll.last', { t: Date.now(), names: S.board.teams.map(t => t.map(s => s && [name(s.agent), s.state])), map: S.board.map, mapSure: S.board.mapSure, t0: S.board.t0, t0Sure: S.board.t0Sure, score: S.board.score, id: S.board.id }); }
 function restore() { const l = ls.get('ll.last'); if (!l || Date.now() - l.t > 36e5) return; const ix = Object.fromEntries(S.assets.icons.map((x, i) => [x.name, i])); S.board = { ...blank(), teams: l.names.map(t => t.map(s => s && ix[s[0]] !== undefined ? { agent: ix[s[0]], state: s[1] } : null)), map: l.map, mapSure: l.mapSure, t0: l.t0, t0Sure: l.t0Sure, score: l.score, ...(l.id ? { id: l.id } : {}) }; }
 
+/** Empty the board: agents, map, score and time all belong to one match. `S.old` lets a wrong tap be undone until the board changes again. */
+function reset() { stop(); const was = S.board, note = S.note; S.board = blank(); S.old = { was, note, on: S.board }; S.note = ''; keep(); render(); }
+const resettable = () => S.old && S.old.on === S.board && !S.board.touched;
+function resetRow() {
+  if (S.busy) return null; const plain = (text, onclick) => h('button', { type: 'button', class: 'plain', onclick }, text);
+  if (resettable()) return h('p', { class: 'gone' }, h('span', {}, 'Agents removed'), plain('Undo', () => { S.board = S.old.was; S.note = S.old.note; S.old = null; keep(); render(); }));
+  return known() || S.board.map ? h('p', { class: 'gone' }, h('span', {}, ''), plain('Reset', reset)) : null;
+}
+
 /* ---------- sheets ---------- */
 function sheet(title, body, onclose) { const d = h('dialog', { class: 'sheet', 'aria-label': title }, h('header', {}, h('h2', {}, title), h('button', { type: 'button', class: 'x', 'aria-label': 'Close', onclick: () => d.close() }, 'Close')), h('div', { class: 'body' }, body)); d.addEventListener('close', () => { d.remove(); onclose && onclose(); }); d.addEventListener('click', e => { if (e.target === d) d.close(); }); document.body.append(d); d.showModal(); return d; }
 function pickAgent(t, r) {
@@ -144,7 +153,7 @@ function timeRow() {
 function editView() {
   const n = known(), need = missing(target().teams), input = h('input', { type: 'file', accept: 'image/*', id: 'file', onchange: e => { onPhoto(e.target.files[0]); e.target.value = ''; } });
   return [h('section', { class: 'shoot' }, h('label', { class: 'btn main' + (S.busy ? ' off' : ''), for: 'file' }, S.busy || (n ? 'Use another photo' : 'Photograph loading screen')), input, S.busy ? h('div', { class: 'track' }, h('i', { class: 'run' })) : null, h('p', { class: 'hint' }, S.note || (n ? '' : 'Take a photo or pick a screenshot of the screen that shows both teams. Or tap the players below to add them by hand.'))),
-    board(), n ? timeRow() : null, h('div', { class: 'time' }, h('div', {}, h('strong', {}, 'About you'), h('span', {}, mine() || 'Not set. Add it to find people faster')), h('div', { class: 'step' }, h('button', { type: 'button', onclick: about }, mine() ? 'Change' : 'Set'))), h('div', { class: 'foot stick' }, h('button', { type: 'button', class: 'btn main', disabled: need > 0 || !!S.busy, onclick: go }, need ? `Add ${need} more agent${need > 1 ? 's' : ''}` : 'Find streamers'), teamOnly(target().teams) && !S.busy ? h('button', { type: 'button', class: 'plain', onclick: () => go(true) }, 'Search with this team only (less certain)') : null), twitch.connected ? null : h('button', { type: 'button', class: 'plain', onclick: () => connect() }, 'Connect Twitch (one time)')];
+    board(), resetRow(), n ? timeRow() : null, h('div', { class: 'time' }, h('div', {}, h('strong', {}, 'About you'), h('span', {}, mine() || 'Not set. Add it to find people faster')), h('div', { class: 'step' }, h('button', { type: 'button', onclick: about }, mine() ? 'Change' : 'Set'))), h('div', { class: 'foot stick' }, h('button', { type: 'button', class: 'btn main', disabled: need > 0 || !!S.busy, onclick: go }, need ? `Add ${need} more agent${need > 1 ? 's' : ''}` : 'Find streamers'), teamOnly(target().teams) && !S.busy ? h('button', { type: 'button', class: 'plain', onclick: () => go(true) }, 'Search with this team only (less certain)') : null), twitch.connected ? null : h('button', { type: 'button', class: 'plain', onclick: () => connect() }, 'Connect Twitch (one time)')];
 }
 function render() { const y = scrollY; $('#app').replaceChildren(...(S.view === 'scan' ? scanView() : editView()).filter(Boolean)); if (S.view === 'scan') live(); scrollTo(0, y); }
 
@@ -160,7 +169,7 @@ function connect(then) {
   const step2 = async () => { err.hidden = true; box.replaceChildren(h('p', {}, 'Asking Twitch for a code…')); try { const b = await twitch.begin(); box.replaceChildren(h('p', {}, 'Approve this code on Twitch. LobbyLens asks for no permissions; it can only read public stream lists.'), h('p', { class: 'code' }, b.code), h('a', { class: 'btn main', href: b.url, target: '_blank', rel: 'noopener' }, 'Open Twitch'), h('p', { class: 'hint' }, 'Come back here afterwards; this page notices by itself. If the Twitch app opens instead of a web page, go to twitch.tv/activate in Safari and type the code.')); if (await b.wait(ctl.signal)) { d.close(); render(); then && then(); } } catch (e) { step1(); fail(e instanceof AuthError ? e.message : 'Could not reach Twitch. Check your connection.'); } };
   const d = sheet('Connect Twitch', box, () => ctl.abort()); twitch.clientId ? step2() : step1();
 }
-const VERSION = '1.9';
+const VERSION = '1.10';
 const me = () => upgrade(ls.get('ll.me', null)) || {}, mine = () => { const m = me(); return [m.region && REGIONS[m.region], m.rank].filter(Boolean).join(' · '); };
 /** Your region and rank. Both optional; clearing them brings back the plain order. */
 function about() {
