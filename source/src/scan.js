@@ -17,22 +17,31 @@ const STALE = 45000; // a picture older than this is a cached copy that somebody
  *  nearly all the time is waiting, and waiting for many at once costs the phone little. The number grows while pictures
  *  come back about as fast as before; it shrinks when they take much longer (slow network or phone) or fail. */
 export class Flow {
-  constructor(start = 40, most = 112) { this.limit = start; this.most = most; this.best = 0; this.took = []; this.bad = 0; this.at = Date.now(); this.healthy = true; }
-  /** ms: how long a fresh picture took, or null for a failure. */
-  note(ms) {
+  constructor(start = 40, most = 112) { this.limit = start; this.most = most; this.best = 0; this.took = []; this.bad = 0; this.at = Date.now(); this.cut = 0; this.healthy = true; }
+  /** ms: how long a fresh picture took, or null for a failure. from: when it was asked for; answers to questions from before the last reduction say nothing about the new number. */
+  note(ms, from = Infinity) {
+    if (from < this.cut) return;
     if (ms === null) this.bad++; else this.took.push(ms);
     const n = this.took.length + this.bad; if (n < 6 || n < this.limit * .6 && Date.now() - this.at < 2500) return;
     const m = this.took.sort((a, b) => a - b)[this.took.length >> 1] || 0; this.healthy = this.bad < n * .3;
+    const was = this.limit;
     if (this.bad > n * .15) this.limit = Math.max(6, this.limit >> 1);
     else { this.best = this.best ? Math.min(this.best * 1.03, m) : m; if (m <= this.best * 1.5 + 150) this.limit = Math.min(this.most, Math.ceil(this.limit * 1.5)); else if (m > this.best * 2.2 + 300) this.limit = Math.max(8, Math.floor(this.limit * .8)); }
-    this.took = []; this.bad = 0; this.at = Date.now();
+    this.took = []; this.bad = 0; this.at = Date.now(); if (this.limit < was) this.cut = this.at;
   }
+}
+
+/** How old a picture really is. The freshest one so far shows how far the phone's clock is off. As long as only a few have
+ *  come in, a big difference more likely means that they were all old copies, so the clock is then trusted within 20 s. */
+export class Clock {
+  constructor() { this.n = 0; this.off = Infinity; }
+  age(raw) { if (raw == null) return 0; this.n++; this.off = Math.min(this.off, raw); return raw - (this.n < 12 ? Math.min(this.off, 20000) : this.off); }
 }
 
 export class Scanner {
   constructor({ pool, twitch, K, rates, onUpdate, small = false, known = [], me = null }) { Object.assign(this, { pool, twitch, onUpdate, small }); this.known = new Set(known); this.me = me; // known: ids of streamers you remember
     this.pop = new Popularity(K, rates); this.s = new Map(); this.target = null; this.reset(); }
-  reset() { this.s.clear(); this.done = 0; this.total = 0; this.listed = false; this.running = false; this.error = null; this.bytes = 0; this.frames = 0; this.gone = 0; this.stale = 0; this.t0 = 0; this.firstPass = 0; this.active = 0; this.fulls = 0; this.due = Infinity; this.flow = new Flow(); }
+  reset() { this.s.clear(); this.done = 0; this.total = 0; this.listed = false; this.running = false; this.error = null; this.bytes = 0; this.frames = 0; this.gone = 0; this.stale = 0; this.t0 = 0; this.firstPass = 0; this.active = 0; this.fulls = 0; this.due = Infinity; this.flow = new Flow(); this.clock = new Clock(); }
   get counts() { let live = 0, watch = 0; for (const x of this.s.values()) { if (!x.out) live++; if (!x.out && x.n && x.next < Infinity) watch++; } return { done: this.done, total: this.total, listed: this.listed, watch }; }
 
   start(signal) {
@@ -64,22 +73,22 @@ export class Scanner {
     this.timer = setTimeout(() => this._pump(), Math.max(20, Math.min(1000, nap)));
   }
   async _work(x) {
-    this.active++; x.busy = true;
+    this.active++; x.busy = true; x.asked = Date.now();
     try { await this._look(x); } catch (e) { // a stream is only given up when its own picture keeps failing, not when the network does
-      if (!e.picture) this.flow.note(null); x.fail++; x.next = Date.now() + 1500 * Math.min(6, x.fail); if (x.fail > 3 && this.flow.healthy) { x.out = true; if (!x.n) { x.n = 1; this.done++; } }
+      if (!e.picture) this.flow.note(null, x.asked); x.fail++; x.next = Date.now() + 1500 * Math.min(6, x.fail); if (x.fail > 3 && this.flow.healthy) { x.out = true; if (!x.n) { x.n = 1; this.done++; } }
     }
     x.busy = false; this.active--; this._tick(); this._pump();
   }
   _tick() { if (this.listed && !this.firstPass && this.total && this.done >= this.total) { this.firstPass = Date.now() - this.t0; this.onUpdate(); } }
   async _look(x) {
-    const v = (this.pass + x.n * 7 + x.fail) % SIZES, w = (this.small ? 640 : 960) + v, h = Math.round(w * 9 / 16), r = await this.pool.run('hud', { url: frameUrl(x.login, w, h), w, h, geo: x.geo });
-    this.bytes += r.bytes || 0; this.frames++; if (!r.gone && !(r.age > 5000)) this.flow.note(r.took); if (!r.gone && !r.full) this.fulls = -Infinity; else if (r.full && ++this.fulls > 5) this.small = true; // no partial downloads on this browser: use smaller images
+    const v = (this.pass + x.n * 7 + x.fail + (x.old || 0) * 3) % SIZES, w = (this.small ? 640 : 960) + v, h = Math.round(w * 9 / 16), r = await this.pool.run('hud', { url: frameUrl(x.login, w, h), w, h, geo: x.geo });
+    this.bytes += r.bytes || 0; this.frames++; const age = this.clock.age(r.age), at = (r.now || Date.now()) - age; if (!r.gone && age <= 5000) this.flow.note(r.took, x.asked); if (!r.gone && !r.full) this.fulls = -Infinity; else if (r.full && ++this.fulls > 5) this.small = true; // no partial downloads on this browser: use smaller images
     if (r.bad && x.fail < 2) throw Object.assign(new Error('bad image'), { picture: true });
-    if (!x.n++) this.done++; x.fail = 0;
-    if (r.gone) { this.gone++; x.out = true; this._drop(x); this.onUpdate(); return; }
+    x.fail = 0; const seen = () => { if (!x.n++) this.done++; };
+    if (r.gone) { seen(); this.gone++; x.out = true; this._drop(x); this.onUpdate(); return; }
     // never step back in time, and rather ask again in another size than trust an old copy (it may show the match before)
-    if (r.t < (x.at || 0) - 2000 || r.age > STALE && (x.old || 0) < 2) { x.old = (x.old || 0) + 1; this.stale++; x.next = x.old > 2 ? Date.now() + 15000 : 0; return; }
-    x.old = 0; const had = x.tr.own.size + x.tr.foe.size; x.tr.add(r.hud, r.t || Date.now()); x.stretch = r.hud ? r.hud.stretch : x.stretch; x.miss = r.hud ? 0 : x.miss + 1; x.geo = r.hud ? r.hud.left.length + r.hud.right.length >= 4 ? r.hud.geo : x.geo : x.miss > 1 ? null : x.geo; x.at = r.t || Date.now();
+    if (at < (x.at || 0) - 2000 || age > STALE && (x.old || 0) < 2) { x.old = (x.old || 0) + 1; this.stale++; x.next = x.old > 2 ? Date.now() + 15000 : 0; return; }
+    seen(); x.old = 0; const had = x.tr.own.size + x.tr.foe.size; x.tr.add(r.hud, at); x.stretch = r.hud ? r.hud.stretch : x.stretch; x.miss = r.hud ? 0 : x.miss + 1; x.geo = r.hud ? r.hud.left.length + r.hud.right.length >= 4 ? r.hud.geo : x.geo : x.miss > 1 ? null : x.geo; x.at = at;
     if (r.hud) for (const k of ['own', 'foe']) if (x.tr[k].size === 5 && !x.tr['p' + k]) { x.tr['p' + k] = 1; this.pop.add(x.tr[k]); }
     if (had > x.tr.own.size + x.tr.foe.size) { x.tr.pown = x.tr.pfoe = 0; x.mapTries = 0; x.scene = null; }
     this._judge(x, Date.now()); this.onUpdate();
@@ -95,7 +104,7 @@ export class Scanner {
     if (!this.target) { x.next = x.tr.own.size + x.tr.foe.size >= 10 ? now + 60000 : now + 25000 * (1 + x.miss); return; }
     const was = x.ev && x.ev.status, ev = x.ev = evaluate(this.target, x.tr, this.pop, 7, x.fit.w);
     // one whole team but not the other: look again soon, in case the other side comes into view
-    const chase = (ev.one != null || ev.matched >= 5 && ev.hits.some(h => h.length === 5)) && (x.chased || 0) < 12; if (chase) x.chased = (x.chased || 0) + 1;
+    const chase = (ev.one != null || ev.status === 'open' && ev.hits.some(h => h.length === 5)) && (x.chased || 0) < 12; if (chase) x.chased = (x.chased || 0) + 1;
     if (ev.status === 'match') { x.next = now + (chase ? 6000 : ev.p > .97 && ev.seen > 3 ? 40000 : 12000); if (was !== 'match') { x.found = x.found || now; this.onMatch && this.onMatch(x); } }
     // open: look often enough to catch the start of a round, when everybody is alive and all agents are shown
     else if (ev.status === 'open') x.next = now + (chase ? 6000 : ev.matched >= 4 ? 9000 : 16000) + x.miss * 9000;
@@ -111,7 +120,7 @@ export class Scanner {
   /** Which map is the stream on? The scenery is checked every time, the minimap on the first few looks; whichever is sure first wins. */
   async _map(x) {
     const known = !this.target.map || solidMaps().includes(this.target.map); // the scenery check only knows the maps of the current rotation
-    x.mapBusy = true; const k = x.mapTries = (x.mapTries || 0) + 1, tr = x.tr, since = tr.since, v = (this.pass + x.n * 5 + k) % SIZES, same = q => x.tr === tr && tr.since === since && !(q && q.age > STALE && Date.now() - q.age < since);
+    x.mapBusy = true; const k = x.mapTries = (x.mapTries || 0) + 1, tr = x.tr, since = tr.since, v = (this.pass + x.n * 5 + k) % SIZES, same = q => { const age = q ? this.clock.age(q.age) : 0; return x.tr === tr && tr.since === since && !(age > STALE && Date.now() - age < since); };
     try {
       const w = 320 + (v & ~1), r = known && await this.pool.run('scene', { url: frameUrl(x.login, w, Math.round(w * 9 / 16)) });
       if (r) { this.bytes += r.bytes; if (r.lp && same(r)) { addLook(x.scene = x.scene || [], r.lp); const m = sceneVerdict(x.scene); if (m && m.sure && known) tr.map = { name: m.map, sure: true, by: 'scene', score: m.score }; } }

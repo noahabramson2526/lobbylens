@@ -12,12 +12,11 @@ const FIRST = 12288, limit = () => AbortSignal.timeout ? { signal: AbortSignal.t
 /** True for a live stream's picture, false when the stream is gone. Anything else (busy server, block) is an error to retry. */
 function live(r) { if (/404_/.test(r.url) || r.status === 404) return false; if (!r.ok) throw new Error('status ' + r.status); return true; }
 
-// Twitch keeps every picture size for up to five minutes and states when that copy expires, so expiry minus lifetime is
-// the moment the picture was made. A phone clock that is off cancels out: the freshest picture seen so far counts as new.
-let skew = Infinity;
+/** Twitch keeps every picture size for up to five minutes and states when that copy expires, so expiry minus lifetime is
+ *  the moment the picture was made. Returns its age by this phone's clock, null when unknown; `Clock` in scan.js corrects it. */
 function ageOf(r) {
-  const life = /max-age=(\d+)/.exec(r.headers.get('cache-control') || ''), end = Date.parse(r.headers.get('expires') || ''); if (!life || !(end > 0)) return 0;
-  const age = Date.now() - end + life[1] * 1000; skew = Math.min(skew, age); return age - skew;
+  const life = /max-age=(\d+)/.exec(r.headers.get('cache-control') || ''), end = Date.parse(r.headers.get('expires') || '');
+  return life && end > 0 ? Date.now() - end + life[1] * 1000 : null;
 }
 
 /** First `n` bytes of an image. Uses a Range request; if the browser insists on a preflight (the CDN rejects those),
@@ -40,11 +39,11 @@ const join = (a, b) => { const o = new Uint8Array(a.length + b.length); o.set(a)
 
 /** Columns 11-89% cover the HUD even when a 4:3 image is stretched to 16:9. geo = geometry learned from an earlier look. */
 async function hud({ url, w, h, geo }) {
-  const t0 = Date.now(); let b = await head(url, FIRST), used = 0; if (!b) return { gone: true, bytes: 0 }; const age = b.age || 0, took = Date.now() - t0;
+  const t0 = Date.now(); let b = await head(url, FIRST), used = 0; if (!b) return { gone: true, bytes: 0 }; const now = Date.now(), took = now - t0, age = b.age;
   const rows = Math.ceil(h * .078), x0 = w * .11, x1 = w * .89; let im = decodeTop(b, rows, x0, x1);
   if (im && !im.complete && b.length >= FIRST) { const more = await head(url, FIRST, FIRST).catch(() => null); if (more) { b = join(b, more); im = decodeTop(b, rows, x0, x1); } }
-  used = b.length; if (!im) return { bad: true, bytes: used }; if (im.height < 32) return { bad: true, bytes: used };
-  const t = Date.now() - age; return { hud: readHud(im, banks, geo), t, age, took, bytes: used, full: !rangeOK };
+  used = b.length; if (!im || im.height < 32) return { bad: true, now, age, took, bytes: used };
+  return { hud: readHud(im, banks, geo), now, age, took, bytes: used, full: !rangeOK };
 }
 async function minimap({ url, h, stretch }) {
   let b = await head(url, 98304); if (!b) return null; const rows = Math.ceil(h * .44), im = decodeTop(b, rows, 0, h * 16 / 9 * .25 * stretch);
