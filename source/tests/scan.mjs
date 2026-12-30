@@ -25,6 +25,11 @@ async function scan(what, o = {}) {
   const r = await scan((u, t) => u === 'me' ? see(L, R) : other(+u.slice(5)), { n: 900, extra: ['me'] });
   ok(Object.keys(r.log).length === 901 && Object.entries(r.log).every(([u, k]) => k.length === 1 || u === 'me' && k[1] - k[0] > 11000), 'everybody is looked at once, the match again after 12 s'); ok(r.s.firstPass < 20000, 'in under 20 s: ' + r.s.firstPass); ok(r.most.max > 100 && r.most.max <= 112, 'about a hundred at once: ' + r.most.max); ok(r.yes() === 'me', 'only the right one'); r.end();
 }
+{ // one whole team: shown, and looked at again after a few seconds until the other side is seen
+  let back = 0; const r = await scan((u, t) => u === 'cam' ? see(back ? [0, 1] : [], R, { hidden: [back ? 3 : 5, 0] }) : u === 'half' ? see([0, 1], [10, 11, 12], { hidden: [3, 2] }) : other(1), { n: 50, extra: ['cam', 'half'] });
+  ok(r.yes() === 'cam', 'one whole team counts, two and three do not'); ok(r.s.s.get('cam').ev.one === 1, 'and says so'); await r.more(20000); const k = r.log.cam; ok(k.length >= 3 && k[1] - k[0] < 9000, 'again after 6 s: ' + k.map(x => x - k[0])); ok(r.log.half.length >= 2, 'the other one stays under watch');
+  back = 1; await r.more(9000); const e = r.s.s.get('cam').ev; ok(e.one === null && e.matched === 7, 'two more seen: seven of seven'); r.end();
+}
 for (const clock of [0, 3e5, -6e4, 4e7]) { // old copies, also as the very first answers, whatever the phone's clock says
   const r = await scan((u, t, old) => u === 'me' && !old ? see(L, R) : other(1), { n: 300, extra: ['me'], clock, old: (u, k) => k === 1 && (u === 'me' || +u.slice(5) % 5 < 2) });
   await r.more(3000); ok(r.yes() === 'me', 'an old copy never decides, clock off by ' + clock / 1000 + ' s'); r.end();

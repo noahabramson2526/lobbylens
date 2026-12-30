@@ -1,4 +1,4 @@
-# Test report, versions 1.1 to 1.7, 29 December 2026
+# Test report, versions 1.1 to 1.8, 29 December 2026
 
 "Real" means pictures taken from live Twitch streams that day. "Simulated" means generated or replayed data. "Tuned on" marks tests whose pictures also helped to set thresholds, so they show that nothing broke rather than how well new cases go.
 
@@ -86,13 +86,25 @@ Under difficult conditions, 900 streams unless stated:
 
 `npm test` also runs the scan in virtual time: order, repeats, old pictures, wrong phone clock, refused requests.
 
+## Added in 1.8: one whole team is enough
+
+| Test | Result |
+| --- | --- |
+| Rules, with 20 new checks for this one | 63 of 63 pass |
+| Every complete real line-up against every other strip, as in 1.1 | 31 looks that used to stay open are now a yes: 25 of the stream itself, 6 of streams that really shared the match. No new wrong ones: still the 2 from 1.1. All 46,362 a no stayed a no |
+| How often two different matches have the same five agents on a team, 216 real teams | 1 in 428 pairs |
+| Percentage shown for one whole team alone | 9% in the middle, 40% once the map fits as well |
+| Stand-in Twitch, a streamer whose webcam covers their own team | Shown at once at about 52% (an unusual team), 87% to 89% after the map fitted, 99% after two covered players came into view |
+
+In 360 real strips, 30 had one whole team while somebody on the other side was dead, and none had a side completely covered. The webcam case was therefore tested with composed pictures only.
+
 ## Reported by the owner
 
 Version 1.1 works on a physical iPhone. Version 1.0 on a physical iPhone with a real Twitch sign-in found three streamers in the owner's match, all correct.
 
 ## Not tested
 
-- Versions 1.2 to 1.7 on a physical iPhone or with a real Twitch sign-in. WebKit on Linux is the same engine family as Safari but not the same build
+- Versions 1.2 to 1.8 on a physical iPhone or with a real Twitch sign-in. WebKit on Linux is the same engine family as Safari but not the same build
 - Battery use
 
 ## Known limits

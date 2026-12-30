@@ -103,9 +103,11 @@ export class Scanner {
     if (x.no) { x.next = Infinity; return; }
     if (!this.target) { x.next = x.tr.own.size + x.tr.foe.size >= 10 ? now + 60000 : now + 25000 * (1 + x.miss); return; }
     const was = x.ev && x.ev.status, ev = x.ev = evaluate(this.target, x.tr, this.pop, 7, x.fit.w);
-    if (ev.status === 'match') { x.next = now + (ev.p > .97 && ev.seen > 3 ? 40000 : 12000); if (was !== 'match') { x.found = x.found || now; this.onMatch && this.onMatch(x); } }
+    // one whole team but not the other: look again soon, in case the other side comes into view
+    const chase = (ev.one != null || ev.status === 'open' && ev.hits.some(h => h.length === 5)) && (x.chased || 0) < 12; if (chase) x.chased = (x.chased || 0) + 1;
+    if (ev.status === 'match') { x.next = now + (chase ? 6000 : ev.p > .97 && ev.seen > 3 ? 40000 : 12000); if (was !== 'match') { x.found = x.found || now; this.onMatch && this.onMatch(x); } }
     // open: look often enough to catch the start of a round, when everybody is alive and all agents are shown
-    else if (ev.status === 'open') x.next = now + (ev.matched >= 4 ? 9000 : 16000) + x.miss * 9000;
+    else if (ev.status === 'open') x.next = now + (chase ? 6000 : ev.matched >= 4 ? 9000 : 16000) + x.miss * 9000;
     else if (ev.status === 'none') x.next = now + (now < this.began + 120000 ? 30000 : Math.min(180000, 30000 * Math.max(1, x.miss))); // your match has only just begun: streams with a delay are still loading
     else { // conflict: drop, unless a delayed broadcast may still be showing the previous match or one reading looks off
       const settle = this.began ? this.began + 150000 : 0; x.rechecks = x.rechecks || 0;

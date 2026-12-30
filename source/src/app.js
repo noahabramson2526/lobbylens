@@ -3,7 +3,7 @@ import { loadAssets } from './assets.js';
 import { twitch, AuthError } from './twitch.js';
 import { Scanner, frameUrl, RATES } from './scan.js';
 import { readPhoto, grade } from './photo.js';
-import { label, MIN_MATCHED } from './match.js';
+import { label, missing } from './match.js';
 import { exifTime } from './exif.js';
 import { book } from './book.js';
 import { REGIONS, RANKS, spoken, upgrade } from './fit.js';
@@ -63,7 +63,7 @@ async function onPhoto(file) {
       if (r) { b.kind = r.kind; b.teams = r.teams.map(t => t.map(s => { const q = grade(s); return q === 'none' ? null : { agent: s.agent, state: q === 'sure' && (r.locked || r.kind === 'hud' || s.score > .86) ? 'sure' : 'check' }; })); dedupe(b); { const m = r.map; if (m && m.score > .3) { b.map = m.map; b.mapSure = m.sure; } } }
     }
     S.pool.all('drop', {}); const got = b.teams.flat().filter(Boolean).length; S.board = b;
-    S.note = !got ? 'I couldn’t find any agent portraits. Retake the photo straight on, with the whole screen in frame, or add the agents by hand.' : got < 10 ? `Found ${got} of 10 agents${b.gaps || (b.kind === 'hud' ? ' (dead players are not shown)' : '')}. Add any you know; six is enough to search.` : b.teams.flat().some(s => s.state === 'check') ? 'Check the players marked in yellow.' : '';
+    S.note = !got ? 'I couldn’t find any agent portraits. Retake the photo straight on, with the whole screen in frame, or add the agents by hand.' : got < 10 ? `Found ${got} of 10 agents${b.gaps || (b.kind === 'hud' ? ' (dead players are not shown)' : '')}. Add any you know; six, or one whole team, is enough to search.` : b.teams.flat().some(s => s.state === 'check') ? 'Check the players marked in yellow.' : '';
     if (got && !fresh && b.kind !== 'hud') S.note += ' This photo looks old, so match time is ignored. Set it below if you know it.';
   } catch (e) { console.error(e); S.note = 'That image could not be opened. Try a JPEG, PNG or HEIC photo.'; }
   S.busy = ''; keep(); render();
@@ -77,7 +77,7 @@ async function awake(on) { try { if (on && !lock && 'wakeLock' in navigator) { l
 function begin(t) { stop(); S.ctl = new AbortController(); S.scan = new Scanner({ pool: S.pool, twitch, K: S.assets.icons.length, rates: S.assets.icons.map(i => RATES[i.name]), small: ls.get('ll.small', false), known: Object.keys(book.known), me: me(), onUpdate: soon }); S.scan.onMatch = () => { if (navigator.vibrate) navigator.vibrate(60); }; if (t) S.scan.setTarget(t); S.scan.start(S.ctl.signal); }
 function stop() { if (S.ctl) S.ctl.abort(); S.ctl = null; S.scan = null; awake(false); }
 function go() {
-  if (!twitch.connected) return connect(go); if (known() < MIN_MATCHED) return; S.view = 'scan'; S.note = ''; const t = target();
+  if (!twitch.connected) return connect(go); const t = target(); if (missing(t.teams)) return; S.view = 'scan'; S.note = '';
   if (S.scan && S.scan.running && Date.now() - S.scan.t0 < 6e5) S.scan.setTarget(t); else begin(t); awake(true); keep(); render(); scrollTo(0, 0);
 }
 let queued = false; function soon() { if (queued) return; queued = true; setTimeout(() => { queued = false; if (S.view === 'scan') live(); }, 180); }
@@ -91,9 +91,11 @@ function card(x) {
   const e = x.ev, T = S.scan.target, url = 'https://www.twitch.tv/' + encodeURIComponent(x.login); if (x.at - c.shot > 20000 || !c.shot) { c.shot = x.at; const v = (Math.floor(x.at / 1000) % 60) * 2; c.img.src = frameUrl(x.login, 640 + v, 360 + v); }
   const lit = [new Set(e.swapped ? e.hits[1] : e.hits[0]), new Set(e.swapped ? e.hits[0] : e.hits[1])], row = k => h('div', { class: 'ev ' + (k ? 'foe' : 'own') }, T.teams[k].map(a => a == null ? h('span', { class: 'q' }, '?') : portrait(a, k === 1, lit[k].has(a) ? '' : 'dim')));
   const open = e.status === 'open', pct = Math.min(99, Math.round(e.p * 100)), f = e.full, v = e.view, cov = f ? 10 - f.n : 0, dead = v ? v.dead[0] + v.dead[1] : 0, plural = (n, w) => `${n} ${w}${n === 1 ? '' : 's'}`;
+  // one whole team, the other hidden: say what is missing and that the app keeps looking
+  const far = e.one == null ? 0 : e.swapped ? e.one : 1 - e.one, off = v ? [v.hidden[far] && `${v.hidden[far]} covered`, v.dead[far] && `${v.dead[far]} dead`].filter(Boolean).join(', ') : '';
   const facts = [
-    open ? f ? `${plural(e.matched, 'agent')} seen so far, none conflict` : `${plural(e.matched, 'agent')} seen so far, none conflict. Somebody was dead at every look` : !f || e.all && f.n < 10 ? 'All 10 agents match, seen over several looks' : `${e.fullHit} of ${f.n} visible agents match${cov ? `, ${plural(cov, 'player')} covered on stream` : ', nobody dead'}${e.soft.length ? ` (${e.soft.length} unclear)` : ''}`,
-    open && dead ? `Last look: ${plural(dead, 'player')} dead` : null,
+    e.one != null ? `All 5 of ${e.one ? 'the enemy team' : 'your team'} match${e.matched > 5 ? `, plus ${e.matched - 5} of ${e.one ? 'your team' : 'the enemy team'}` : ''}` : open ? f ? `${plural(e.matched, 'agent')} seen so far, none conflict` : `${plural(e.matched, 'agent')} seen so far, none conflict. Somebody was dead at every look` : !f || e.all && f.n < 10 ? 'All 10 agents match, seen over several looks' : `${e.fullHit} of ${f.n} visible agents match${cov ? `, ${plural(cov, 'player')} covered on stream` : ', nobody dead'}${e.soft.length ? ` (${e.soft.length} unclear)` : ''}`,
+    e.one != null ? `${e.matched > 5 ? 'The rest of' : 'Nobody on'} ${e.one ? 'your team' : 'the enemy team'} could${e.matched > 5 ? ' not' : ''} be seen${off ? ` (${off})` : ''}. Checking more often to confirm` : open && dead ? `Last look: ${plural(dead, 'player')} dead` : null,
     e.map ? `${e.mapFit === false ? 'Map does not fit: ' : e.mapFit ? 'Map matches: ' : 'Map on stream: '}${e.map.name}${e.map.by === 'scene' ? ' (from the scenery)' : ''}` : 'Map not recognised yet',
     ...x.fit.why.map(([, t]) => t),
     e.score ? `Stream score ${(e.swapped ? [e.score[1], e.score[0]] : e.score).join('–')}${e.scoreFit === true ? ', fits the match time' : e.scoreFit === false ? ', does not fit the match time' : ''}` : null];
@@ -137,9 +139,9 @@ function timeRow() {
   return h('div', { class: 'time' }, h('label', { for: 'mins' }, h('strong', {}, b.kind === 'hud' ? 'Photo taken' : 'Match loaded'), h('span', {}, 'Minutes ago')), h('div', { class: 'step' }, num, h('label', { class: 'ign' }, ign, 'Ignore')));
 }
 function editView() {
-  const n = known(), input = h('input', { type: 'file', accept: 'image/*', id: 'file', onchange: e => { onPhoto(e.target.files[0]); e.target.value = ''; } });
+  const n = known(), need = missing(target().teams), input = h('input', { type: 'file', accept: 'image/*', id: 'file', onchange: e => { onPhoto(e.target.files[0]); e.target.value = ''; } });
   return [h('section', { class: 'shoot' }, h('label', { class: 'btn main' + (S.busy ? ' off' : ''), for: 'file' }, S.busy || (n ? 'Use another photo' : 'Photograph loading screen')), input, S.busy ? h('div', { class: 'track' }, h('i', { class: 'run' })) : null, h('p', { class: 'hint' }, S.note || (n ? '' : 'Take a photo or pick a screenshot of the screen that shows both teams. Or tap the players below to add them by hand.'))),
-    board(), n ? timeRow() : null, h('div', { class: 'time' }, h('div', {}, h('strong', {}, 'About you'), h('span', {}, mine() || 'Not set. Add it to find people faster')), h('div', { class: 'step' }, h('button', { type: 'button', onclick: about }, mine() ? 'Change' : 'Set'))), h('div', { class: 'foot stick' }, h('button', { type: 'button', class: 'btn main', disabled: n < MIN_MATCHED || !!S.busy, onclick: go }, n < MIN_MATCHED ? `Add ${MIN_MATCHED - n} more agent${MIN_MATCHED - n > 1 ? 's' : ''}` : 'Find streamers')), twitch.connected ? null : h('button', { type: 'button', class: 'plain', onclick: () => connect() }, 'Connect Twitch (one time)')];
+    board(), n ? timeRow() : null, h('div', { class: 'time' }, h('div', {}, h('strong', {}, 'About you'), h('span', {}, mine() || 'Not set. Add it to find people faster')), h('div', { class: 'step' }, h('button', { type: 'button', onclick: about }, mine() ? 'Change' : 'Set'))), h('div', { class: 'foot stick' }, h('button', { type: 'button', class: 'btn main', disabled: need > 0 || !!S.busy, onclick: go }, need ? `Add ${need} more agent${need > 1 ? 's' : ''}` : 'Find streamers')), twitch.connected ? null : h('button', { type: 'button', class: 'plain', onclick: () => connect() }, 'Connect Twitch (one time)')];
 }
 function render() { const y = scrollY; $('#app').replaceChildren(...(S.view === 'scan' ? scanView() : editView()).filter(Boolean)); if (S.view === 'scan') live(); scrollTo(0, y); }
 
@@ -155,7 +157,7 @@ function connect(then) {
   const step2 = async () => { err.hidden = true; box.replaceChildren(h('p', {}, 'Asking Twitch for a code…')); try { const b = await twitch.begin(); box.replaceChildren(h('p', {}, 'Approve this code on Twitch. LobbyLens asks for no permissions; it can only read public stream lists.'), h('p', { class: 'code' }, b.code), h('a', { class: 'btn main', href: b.url, target: '_blank', rel: 'noopener' }, 'Open Twitch'), h('p', { class: 'hint' }, 'Come back here afterwards; this page notices by itself. If the Twitch app opens instead of a web page, go to twitch.tv/activate in Safari and type the code.')); if (await b.wait(ctl.signal)) { d.close(); render(); then && then(); } } catch (e) { step1(); fail(e instanceof AuthError ? e.message : 'Could not reach Twitch. Check your connection.'); } };
   const d = sheet('Connect Twitch', box, () => ctl.abort()); twitch.clientId ? step2() : step1();
 }
-const VERSION = '1.7';
+const VERSION = '1.8';
 const me = () => upgrade(ls.get('ll.me', null)) || {}, mine = () => { const m = me(); return [m.region && REGIONS[m.region], m.rank].filter(Boolean).join(' · '); };
 /** Your region and rank. Both optional; clearing them brings back the plain order. */
 function about() {
