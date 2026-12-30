@@ -22,7 +22,7 @@ export const missing = teams => Math.max(0, Math.min(MIN_MATCHED - teams.flat().
 // make most streams impossible, but there are still thousands of simultaneous matches).
 const PRIOR = 1 / 3000;
 // Shortest plausible round (buy phase + action + round end), in seconds.
-const MIN_ROUND = 50;
+export const MIN_ROUND = 50;
 
 /** Everything seen so far in the match a stream is showing. */
 export class Track {

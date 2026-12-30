@@ -49,7 +49,7 @@ const COARSE = .4;
 /** Build one bank at resolution t. rows < 1 keeps only the upper part of each portrait. */
 export function buildBank(icons, t = 24, rows = 1) {
   const bank = { t, K: icons.length, names: icons.map(i => i.name), sets: sets(icons, t, rows), pre: null };
-  const by = t >= 24 && rows === 1 ? 4 : t >= 12 ? 2 : 0; if (!by) return bank;
+  const by = t >= 24 && rows === 1 ? 4 : 2;
   // dense small version: [w, f0, f1, f2] per cell, masked cells are zero
   const u = t / by, h = Math.round(u * rows), c = sets(icons, u, rows), pack = m => { const a = new Float32Array(icons.length * u * h * 4); c[m].forEach((z, k) => z.idx.forEach((q, i) => { const o = (k * u * h + q / 3) * 4; a[o] = z.w[i]; a[o + 1] = z.f[i * 3]; a[o + 2] = z.f[i * 3 + 1]; a[o + 3] = z.f[i * 3 + 2]; })); return a; };
   bank.pre = { by, u, h, n: u * h, d: [pack(0), pack(1)] }; return bank;
@@ -64,7 +64,7 @@ function axis(c, size, t, n, lim, A) {
   for (let k = 0, i = 0; k < t; k++) { let lo = 0;
     for (let j = 0; j < n; j++, i++) { let u = c - size / 2 + (i + .5) / n * s - .5; u = u < 0 ? 0 : u > lim - 1.001 ? lim - 1.001 : u; const v = u | 0, f = u - v; if (!j) A.lo[k] = lo = Math.min(v, lim - taps); A.w[k * taps + v - lo] += (1 - f) * q; A.w[k * taps + v - lo + 1] += f * q; } }
 }
-const grain = (sw, sh, t) => Math.max(1, Math.min(4, Math.round(Math.max(sw, sh) / t)));
+const grain = (sw, sh, t, most = 4) => Math.max(1, Math.min(most, Math.round(Math.max(sw, sh) / t)));
 let HB = new Float64Array(64 * 72);
 /** Rows r0..r1 averaged along x. */
 function across(img, t, r0, r1) {
@@ -84,8 +84,8 @@ export function samplePatch(img, cx, cy, sw, sh, t, out) {
   const n = grain(sw, sh, t); axis(cx, sw, t, n, img.width, AX); axis(cy, sh, t, n, img.height, AY); const r0 = AY.lo[0]; across(img, t, r0, AY.lo[t - 1] + AY.taps - 1); down(t, r0, out);
 }
 /** Patches at every offset (dx of jx) x (dy of jy); visit(patch, dx, dy) may return true to stop. */
-export function samplePatches(img, cx, cy, sw, sh, t, jx, jy, out, visit) {
-  const n = grain(sw, sh, t); let y0 = jy[0], y1 = jy[0]; for (const d of jy) { if (d < y0) y0 = d; if (d > y1) y1 = d; }
+export function samplePatches(img, cx, cy, sw, sh, t, jx, jy, out, visit, most) {
+  const n = grain(sw, sh, t, most); let y0 = jy[0], y1 = jy[0]; for (const d of jy) { if (d < y0) y0 = d; if (d > y1) y1 = d; }
   axis(cy + y0, sh, t, n, img.height, AY); const r0 = AY.lo[0]; axis(cy + y1, sh, t, n, img.height, AY); const r1 = AY.lo[t - 1] + AY.taps - 1;
   for (const dx of jx) { axis(cx + dx, sw, t, n, img.width, AX); across(img, t, r0, r1); for (const dy of jy) { axis(cy + dy, sh, t, n, img.height, AY); down(t, r0, out); if (visit(out, dx, dy)) return; } }
 }

@@ -1,7 +1,7 @@
 // Scan scheduler. Every stream is checked once as fast as possible; afterwards only streams that could still be the
 // match are re-checked, so evidence builds up across rounds (dead agents reappear, delayed broadcasts catch up)
 // while bandwidth and battery use fall sharply.
-import { Track, Popularity, evaluate } from './match.js';
+import { Track, Popularity, evaluate, MIN_ROUND } from './match.js';
 import { addLook, sceneVerdict, solidMaps } from './scene.js';
 import { fit, firstLangs } from './fit.js';
 
@@ -88,6 +88,8 @@ export class Scanner {
   setMe(me) { this.me = me; for (const x of this.s.values()) x.fit = fit(x, me); if (this.target) this.setTarget(this.target); }
   /** You said this streamer is not in your match: stop looking at them until you undo it or start a new match. */
   dismiss(id, on) { const x = this.s.get(id); if (!x) return; x.no = on; if (on) x.next = Infinity; else { x.out = false; x.next = 0; if (x.n) this._judge(x, Date.now()); this._pump(); } this.onUpdate(); }
+  /** The latest moment your match can have begun: with 5-3 on a mid-game picture, eight short rounds were already over. */
+  get began() { const t = this.target; return t && t.t0 ? t.t0 - (t.score ? (t.score[0] + t.score[1]) * MIN_ROUND * 1000 : 0) : 0; }
   _judge(x, now) {
     if (x.no) { x.next = Infinity; return; }
     if (!this.target) { x.next = x.tr.own.size + x.tr.foe.size >= 10 ? now + 60000 : now + 25000 * (1 + x.miss); return; }
@@ -97,10 +99,10 @@ export class Scanner {
     if (ev.status === 'match') { x.next = now + (chase ? 6000 : ev.p > .97 && ev.seen > 3 ? 40000 : 12000); if (was !== 'match') { x.found = x.found || now; this.onMatch && this.onMatch(x); } }
     // open: look often enough to catch the start of a round, when everybody is alive and all agents are shown
     else if (ev.status === 'open') x.next = now + (chase ? 6000 : ev.matched >= 4 ? 9000 : 16000) + x.miss * 9000;
-    else if (ev.status === 'none') x.next = now + Math.min(180000, 30000 * Math.max(1, x.miss));
+    else if (ev.status === 'none') x.next = now + (now < this.began + 120000 ? 30000 : Math.min(180000, 30000 * Math.max(1, x.miss))); // your match has only just begun: streams with a delay are still loading
     else { // conflict: drop, unless a delayed broadcast may still be showing the previous match or one reading looks off
-      const settle = this.target.t0 ? this.target.t0 + 150000 : 0; x.rechecks = x.rechecks || 0;
-      const late = ev.ahead && this.target.t0 ? this.target.t0 + 420000 : 0; // more rounds than your match can have: certainly an older match, so allow for a long stream delay
+      const settle = this.began ? this.began + 150000 : 0; x.rechecks = x.rechecks || 0;
+      const late = ev.ahead && this.began ? this.began + 420000 : 0; // more rounds than your match can have: certainly an older match, so allow for a long stream delay
       if (ev.near && x.rechecks < 5) { x.rechecks++; x.next = now + 9000; } // one odd reading: look again before ruling the stream out
        else if (now < settle) x.next = settle + Math.random() * 20000; else if (now < late) x.next = late + Math.random() * 20000; else { x.next = Infinity; x.out = true; }
     }
