@@ -72,7 +72,7 @@ export class Scanner {
   }
   _tick() { if (this.listed && !this.firstPass && this.total && this.done >= this.total) { this.firstPass = Date.now() - this.t0; this.onUpdate(); } }
   async _look(x) {
-    const v = (this.pass + x.n * 7 + x.fail) % SIZES, sharp = x.ev && x.ev.one != null, w = (this.small ? sharp ? 960 : 640 : sharp ? 1280 : 960) + v, h = Math.round(w * 9 / 16), r = await this.pool.run('hud', { url: frameUrl(x.login, w, h), w, h, geo: x.geo }); // a sharper picture where only one team is known
+    const v = (this.pass + x.n * 7 + x.fail) % SIZES, w = (this.small ? 640 : 960) + v, h = Math.round(w * 9 / 16), r = await this.pool.run('hud', { url: frameUrl(x.login, w, h), w, h, geo: x.geo });
     this.bytes += r.bytes || 0; this.frames++; if (!r.gone && !(r.age > 5000)) this.flow.note(r.took); if (!r.gone && !r.full) this.fulls = -Infinity; else if (r.full && ++this.fulls > 5) this.small = true; // no partial downloads on this browser: use smaller images
     if (r.bad && x.fail < 2) throw Object.assign(new Error('bad image'), { picture: true });
     if (!x.n++) this.done++; x.fail = 0;

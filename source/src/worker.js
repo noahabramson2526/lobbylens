@@ -40,9 +40,9 @@ const join = (a, b) => { const o = new Uint8Array(a.length + b.length); o.set(a)
 
 /** Columns 11-89% cover the HUD even when a 4:3 image is stretched to 16:9. geo = geometry learned from an earlier look. */
 async function hud({ url, w, h, geo }) {
-  const t0 = Date.now(), first = w > 1100 ? 2 * FIRST : FIRST; let b = await head(url, first), used = 0; if (!b) return { gone: true, bytes: 0 }; const age = b.age || 0, took = Date.now() - t0;
+  const t0 = Date.now(); let b = await head(url, FIRST), used = 0; if (!b) return { gone: true, bytes: 0 }; const age = b.age || 0, took = Date.now() - t0;
   const rows = Math.ceil(h * .078), x0 = w * .11, x1 = w * .89; let im = decodeTop(b, rows, x0, x1);
-  if (im && !im.complete && b.length >= first) { const more = await head(url, FIRST, first).catch(() => null); if (more) { b = join(b, more); im = decodeTop(b, rows, x0, x1); } }
+  if (im && !im.complete && b.length >= FIRST) { const more = await head(url, FIRST, FIRST).catch(() => null); if (more) { b = join(b, more); im = decodeTop(b, rows, x0, x1); } }
   used = b.length; if (!im) return { bad: true, bytes: used }; if (im.height < 32) return { bad: true, bytes: used };
   const t = Date.now() - age; return { hud: readHud(im, banks, geo), t, age, took, bytes: used, full: !rangeOK };
 }
