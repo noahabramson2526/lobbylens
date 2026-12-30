@@ -79,7 +79,7 @@ function track(img, lo, g0, buf) {
 function sweep(img, lo, g0, buf) {
   const hits = [];
   for (const st of [1, 1.2, 1.44]) for (const m of [0, 1]) { const g = { ...g0, st };
-    for (const h of scout(img, lo, m, g.y, HUD.size * g.s * st, HUD.size * g.s, 10 * g.s, img.width - 10 * g.s, 5 * g.s, 24 * g.s, .64, 12)) { const r = seek(img, lo, m, h.x, g.y, g, 4, 1.6, buf); if (strong(r)) hits.push({ m, x: r.x, y: r.y, q: r.score }); } }
+    for (const h of scout(img, lo, m, g.y, HUD.size * g.s * st, HUD.size * g.s, 10 * g.s, img.width - 10 * g.s, 5 * g.s, 24 * g.s, .64, 9)) { const r = seek(img, lo, m, h.x, g.y, g, 4, 1.6, buf); if (strong(r)) hits.push({ m, x: r.x, y: r.y, q: r.score }); } }
   const H = []; for (const h of hits.sort((p, q) => q.q - p.q)) if (H.every(z => z.m !== h.m || Math.abs(z.x - h.x) > 16 * g0.s)) H.push(h);
   if (H.length < 3) return null; let best = null;
   const judge = (cx, st) => { if (st < .94 || st > 1.62) return; let q = 0; const P = []; for (const h of H) { const u = (h.m ? 1 : -1) * (h.x - cx) / (g0.s * st), k = Math.round((u - HUD.first) / HUD.step), e = Math.abs(u - HUD.first - HUD.step * k); if (k >= 0 && k < 5 && e < 4) { q += h.q * (1 - e / 8); P.push({ ...h, k }); } } q -= Math.abs(cx - g0.cx) / (400 * g0.s); if (P.length >= 3 && (!best || q > best.q)) best = { q, cx, st, P }; };
@@ -137,8 +137,8 @@ export function readHud(img, banks, hint) {
         const x = X(g, m, k), w = 20 * g.s * g.st; if (x - w * .6 < 0 || x + w * .6 > img.width) { out[m].push({ state: 'o' }); continue; } // outside the picture
         const bare = bareBar(img, m, x, g.y, g.s, g.st, tints), hp = healthBar(img, g, m, x); if (bare > .97 && hp < 8) { out[m].push({ state: 'd', bare }); continue; }
         const a = slot(img, lo, m, x, g.y, sz * g.st, sz, [-1.5 * s, 0, 1.5 * s], [-1.5 * s, 0, 1.5 * s], bl); let got = null;
-        const decide = (bank, ox, oy, list) => { const p = patchBuf(bank.t); bh.fill(-1); for (const [dx, dy] of FINE) { samplePatch(img, x + ox + dx * s, g.y + oy + dy * s, sz * g.st, sz, bank.t, p); correlate(bank, m, p, bh, list); } return top2(bh); };
-        if (a.top >= .5) { const short = Array.from(bl, (v, i) => [v, i]).sort((p, q) => q[0] - p[0]).slice(0, 6).map(v => v[1]), t = decide(hi, a.ox, a.oy, short); if (t.score >= ACCEPT && t.margin >= MARGIN) got = { agent: t.k, score: t.score, margin: t.margin, sure: t.score >= SURE && t.margin >= SURE_MARGIN, slot: k }; }
+        const decide = (bank, ox, oy, list) => { const p = patchBuf(bank.t); bh.fill(.3); for (const [dx, dy] of FINE) { samplePatch(img, x + ox + dx * s, g.y + oy + dy * s, sz * g.st, sz, bank.t, p); correlate(bank, m, p, bh, list); } return top2(bh); };
+        if (a.top >= .5) { const short = Array.from(bl, (v, i) => [v, i]).filter(p => p[0] > .3).sort((p, q) => q[0] - p[0]).slice(0, 6).map(v => v[1]), t = decide(hi, a.ox, a.oy, short); if (t.score >= ACCEPT && t.margin >= MARGIN) got = { agent: t.k, score: t.score, margin: t.margin, sure: t.score >= SURE && t.margin >= SURE_MARGIN, slot: k }; }
         if (!got && banks.top && bare < .75) { const t = decide(banks.top, 0, 0); if (t.score >= .84 && t.margin >= .16) got = { agent: t.k, score: t.score, margin: t.margin, sure: false, part: true, slot: k }; }
         out[m].push(got ? { state: 'a', a: got, bare, hp } : { state: bare >= .78 && hp < (m ? 14 : 45) || bare >= .6 && hp < (m ? 9 : 25) ? 'd' : 'h', bare, hp });
       } }

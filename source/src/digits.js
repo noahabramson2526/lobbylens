@@ -15,18 +15,26 @@ function build() {
     for (let i = 0; i < t.length; i++) t[i] *= e; bank.push(t);
   }
 }
-const J = 2, BW = W + 2 * J, BH = H + 2 * J, B = new Float32Array(BW * BH), P = new Float32Array(W * H), S = new Float32Array(MAX + 1);
+const J = 2, BW = W + 2 * J, BH = H + 2 * J, B = new Float32Array(BW * BH), S = new Float32Array(MAX + 1);
+// Half-size copies pick the few numbers worth comparing in full.
+const w2 = W / 2, h2 = H / 2, P2 = new Float32Array(w2 * h2), C2 = new Float32Array(MAX + 1); let half = null;
+const halve = () => { half = bank.map(t => { const o = new Float32Array(w2 * h2); for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) o[(y >> 1) * w2 + (x >> 1)] += t[y * W + x]; return o; }); };
 function one(img, cx, cy, sx, sy) {
-  const { data, width: iw, height: ih } = img, C = img.ch; S.fill(-1);
+  const { data, width: iw, height: ih } = img, C = img.ch; S.fill(-1); C2.fill(-1); if (!half) halve();
   const L = i => data[i] * .3 + data[i + 1] * .59 + data[i + 2] * .11;
   for (let y = 0; y < BH; y++) { // resample once with a margin, then try small shifts
     let v = cy + (y + .5 - BH / 2) * sy - .5; v = v < 0 ? 0 : v > ih - 1.001 ? ih - 1.001 : v; const vi = v | 0, fv = v - vi;
     for (let x = 0; x < BW; x++) { let u = cx + (x + .5 - BW / 2) * sx - .5; u = u < 0 ? 0 : u > iw - 1.001 ? iw - 1.001 : u; const ui = u | 0, fu = u - ui, p = (vi * iw + ui) * C, q = p + iw * C; B[y * BW + x] = (1 - fv) * ((1 - fu) * L(p) + fu * L(p + C)) + fv * ((1 - fu) * L(q) + fu * L(q + C)); }
   }
+  const energy = (dx, dy) => { let mu = 0, e = 0; for (let y = 0; y < H; y++) for (let x = 0, o = (y + dy) * BW + dx; x < W; x++) { const z = B[o + x]; mu += z; e += z * z; } mu /= W * H; e -= mu * mu * W * H; return e < W * H * 9 ? 0 : 1 / Math.sqrt(e); };
+  for (let dy = 0; dy <= 2 * J; dy += 2) for (let dx = 0; dx <= 2 * J; dx += 2) {
+    const e = energy(dx, dy); if (!e) continue; for (let y = 0; y < h2; y++) for (let x = 0, o = (y * 2 + dy) * BW + dx; x < w2; x++, o += 2) P2[y * w2 + x] = (B[o] + B[o + 1] + B[o + BW] + B[o + BW + 1]) / 4;
+    for (let n = 0; n <= MAX; n++) { const t = half[n]; let s = 0; for (let i = 0; i < P2.length; i++) s += t[i] * P2[i]; s *= e; if (s > C2[n]) C2[n] = s; }
+  }
+  const top = Array.from(C2.keys()).sort((a, b) => C2[b] - C2[a]).slice(0, 6); if (C2[top[0]] < .4) return { n: top[0], q: 0, m: 0 }; // nothing here looks like a number
   for (let dy = 0; dy <= 2 * J; dy++) for (let dx = 0; dx <= 2 * J; dx++) {
-    let mu = 0, e = 0; for (let y = 0; y < H; y++) for (let x = 0, o = (y + dy) * BW + dx, i = y * W; x < W; x++) { const z = B[o + x]; P[i + x] = z; mu += z; e += z * z; }
-    mu /= P.length; e -= mu * mu * P.length; if (e < P.length * 9) continue; e = 1 / Math.sqrt(e);
-    for (let n = 0; n <= MAX; n++) { const t = bank[n]; let s = 0; for (let i = 0; i < P.length; i++) s += t[i] * P[i]; s *= e; if (s > S[n]) S[n] = s; }
+    const e = energy(dx, dy); if (!e) continue;
+    for (const n of top) { const t = bank[n]; let s = 0; for (let y = 0, i = 0; y < H; y++) for (let x = 0, o = (y + dy) * BW + dx; x < W; x++, i++) s += t[i] * B[o + x]; s *= e; if (s > S[n]) S[n] = s; }
   }
   let a = 0, b = -1; for (let n = 1; n <= MAX; n++) if (S[n] > S[a]) { b = a; a = n; } else if (b < 0 || S[n] > S[b]) b = n;
   return { n: a, q: S[a], m: S[a] - S[b] };

@@ -101,18 +101,17 @@ function shortlist(pre, t, mirror, p, K, list) {
 }
 /** Compare a small patch (S and Q filled in) with every agent. */
 function coarse(pre, mirror, sm, K, list) {
-  const d = pre.d[mirror], n = pre.n; let c = 0; top6 = -1;
+  const d = pre.d[mirror], n = pre.n; let c = 0; top6 = lead6 = -1; let next = -1;
   for (let k = 0, o = 0; k < K; k++) {
     let dot = 0, mu = 0, e = 0; for (let i = 0, q = 0; i < n; i++, q += 3, o += 4) { const a = d[o]; dot += sm[q] * d[o + 1] + sm[q + 1] * d[o + 2] + sm[q + 2] * d[o + 3]; mu += a * S[i]; e += a * Q[i]; }
-    const v = e - mu * mu, s = v > 6 ? dot / Math.sqrt(v) : 0; if (s > top6) top6 = s; if (s >= COARSE) list[c++] = k;
+    const v = e - mu * mu, s = v > 6 ? dot / Math.sqrt(v) : 0; if (s > top6) { next = top6; top6 = s; } else if (s > next) next = s; if (s >= COARSE) list[c++] = k;
   }
-  return c;
+  lead6 = top6 - next; return c;
 }
-let top6 = -1;
-/** Best small-scale score of the patch compared last. */
-export const coarseTop = () => top6;
+let top6 = -1, lead6 = 0; // best small-scale score of the patch compared last, and its lead over the second best
 
-/** Slide along a row of the picture at the small scale only. Returns [{x, q}], the peaks of the best agent score.
+/** Slide along a row of the picture at the small scale only. Returns [{x, q}], the peaks of the best agent score (plus
+ *  half its lead, which ranks true portraits higher).
  *  cy, sw, sh: centre row and portrait size in pixels; step and gap: distance between positions and between peaks. */
 export function scout(img, bank, mirror, cy, sw, sh, from, to, step, gap, min, most) {
   const { pre, K } = bank, { u, h, n } = pre, W = img.width, out = [], sums = scoutRows(img, cy, sh, u, h), cell = sw / u, inv = 1 / cell, sm = small;
@@ -122,7 +121,7 @@ export function scout(img, bank, mirror, cy, sw, sh, from, to, step, gap, min, m
       for (let r = 0, o = i * 3, q = (j - 1) * 3; r < h; r++, o += (W + 1) * 3, q += u * 3) for (let c = 0; c < 3; c++) { const a = sums[o + c], v = a + (sums[o + c + 3] - a) * f, z = r * 3 + c; if (j) sm[q + c] = (v - edge[z]) * inv; edge[z] = v; }
     }
     for (let i = 0, q = 0; i < n; i++, q += 3) { const r = sm[q], g = sm[q + 1], b = sm[q + 2]; S[i] = r + g + b; Q[i] = r * r + g * g + b * b; }
-    coarse(pre, mirror, sm, K, can); if (top6 > min) out.push({ x, q: top6 });
+    coarse(pre, mirror, sm, K, can); if (top6 > min) out.push({ x, q: top6 + lead6 / 2 });
   }
   out.sort((a, b) => b.q - a.q); const keep = []; for (const p of out) { if (keep.every(z => Math.abs(z.x - p.x) > gap)) keep.push(p); if (keep.length >= most) break; } return keep;
 }
