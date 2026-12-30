@@ -1,5 +1,5 @@
 // Tests of the yes / no / open rules.
-import assert from 'assert';import {Track,Popularity,evaluate,scoreCheck} from '../src/match.js';
+import assert from 'assert';import {Track,Popularity,evaluate,scoreCheck,missing} from '../src/match.js';
 const pop=new Popularity(30);const now=1e12;const T={teams:[[0,1,2,3,4],[10,11,12,13,14]],map:'Bind',t0:now,t0Sure:true};
 // ob(left, right, score, {hidden:[l,r]}): places that are neither read nor hidden are dead
 const ob=(l,r,score=null,o={})=>{const h=o.hidden||[0,0],a=(x,p)=>({agent:x,sure:o.sure!==false&&!p,part:!!p,score:.9});const dead=[5-l.length-h[0],5-r.length-h[1]];return{left:l.map(x=>Array.isArray(x)?a(x[0],1):a(x)),right:r.map(x=>Array.isArray(x)?a(x[0],1):a(x)),score,hidden:h,dead,clean:!dead[0]&&!dead[1]}};
@@ -21,13 +21,31 @@ r=run([[ob([20,1],R,null,{hidden:[3,0]}),150]]);ok(r.status=='conflict','contrad
 r=run([[ob([0,1,2,3,9],R,[1,0]),150],[ob([0,1,9],R,[1,0]),160]]);ok(r.status=='conflict'&&!r.near,'seen twice: no more second looks');
 r=run([[ALL,60],[ob([0,1],[10,25],[1,0]),200]]);ok(r.status=='conflict','a later contradiction overrides an earlier yes');
 r=run([[ob([10],[0,20],[1,0]),150]]);ok(r.status=='conflict','reversed teams still contradict');
+// --- one whole team is enough, however the other side is hidden
+r=run([[ob([],R,null,{hidden:[5,0]}),60]]);ok(r.status=='match'&&r.one===1&&r.matched==5&&!r.swapped,'one side behind a webcam, the enemy team matches');
+r=run([[ob(L,[],null,{hidden:[0,5]}),60]]);ok(r.status=='match'&&r.one===0,'the same for your own team');
+r=run([[ob(R,[],null,{hidden:[0,5]}),60]]);ok(r.status=='match'&&r.one===1&&r.swapped,'streamer on the enemy team');
+r=run([[ob([0,1,2,3],R,[1,0]),150]]);ok(r.status=='match'&&r.one===1&&r.matched==9,'enemy team whole, one of yours dead');
+r=run([[ob([0,1],[10,11,12],null,{hidden:[3,2]}),60]]);ok(r.status=='open'&&r.one===null,'two and three are not one team');
+r=run([[ob([0,1,2,3],[10],null,{hidden:[1,4]}),60]]);ok(r.status=='open','four and one are not one team');
+r=run([[ob([],[10,11,12,13],null,{hidden:[5,1]}),60]]);ok(r.status=='open','four of five are not a whole team');
+r=run([[ob([],[10,11,12],[1,0],{hidden:[5,0]}),100],[ob([],[12,13,14],[2,0],{hidden:[5,0]}),200]]);ok(r.status=='open'&&r.matched==5,'five put together from two looks: not yet, the team must be whole at one look');
+r=run([[ob([],[10,11,12,13,20],null,{hidden:[5,0]}),60]]);ok(r.status=='conflict','one wrong agent in the team is still a no');
+r=run([[ob([20],R,[1,0]),150]]);ok(r.status=='conflict','a whole team does not outweigh a contradiction on the other side');
+{const o=ob([],R,null,{hidden:[4,0]});o.left.push({agent:9,sure:false,score:.73});r=run([[o,60]]);ok(r.status=='open','an unclear agent that does not fit: keep looking first')}
+{const a=run([[ob([],R,null,{hidden:[5,0]}),60]]),b=run([[ob([],R,null,{hidden:[5,0]}),60]],T,{name:'Bind',sure:true}),c=run([[ob([],R,null,{hidden:[5,0]}),60]],T,{name:'Haven',sure:true}),d=run([[ob([0,1],R,null,{hidden:[3,0]}),60]]);ok(c.p<a.p&&a.p<b.p&&a.p<d.p&&c.status=='match','the map moves a one-team match, two more agents beat it');ok(d.one===null,'seven visible is an ordinary yes')}
+r=run([[ob([],R,null,{hidden:[5,0]}),60],[ob([0,1],R,[1,0]),130]]);ok(r.matched==7&&r.status=='match','further looks add up');
+r=run([[ob([],R,null,{hidden:[5,0]}),60],[ob([20],[10,11],[1,0]),130]]);ok(r.status=='conflict','and can still rule it out');
+{const T5={...T,teams:[[null,null,null,null,null],R]};r=run([[ob(L,R),60]],T5);ok(r.status=='match'&&r.one===1,'a board with one whole team can be searched');r=run([[ob(L,[10,11,12,13,20]),60]],T5);ok(r.status=='conflict','and still rules out');r=run([[ob(R,L),60]],T5);ok(r.status=='match'&&r.swapped,'on either side')}
+{const T6={...T,teams:[[0,1,2,3,null],R]};r=run([[ob(L,[],null,{hidden:[0,5]}),60]],T6);ok(r.status=='open','a board team with a gap cannot be confirmed whole')}
+ok(missing([[1,2,3,4,5],[]])===0&&missing([[1,2,3],[4,5,6]])===0&&missing([[1,2,3,4],[]])===1&&missing([[],[]])===5&&missing([[1,2,3],[4,5]])===1,'agents still needed for a search');
 // --- open: somebody dead at every look
-r=run([[ob([0,1,2,3],R,[1,0]),150]]);ok(r.status=='open'&&r.matched==9,'nine of nine but one player is dead: not a yes');
+r=run([[ob([0,1,2,3],[10,11,12,13],[1,0]),150]]);ok(r.status=='open'&&r.matched==8,'eight of eight but somebody is dead on both sides: not a yes');
 r=run([[ob([0,1],[10],[1,0]),100],[ob([2,3],[11,12],[1,1]),200],[ob([4],[13],[2,1]),300]]);ok(r.matched==9&&r.status=='open','many looks after deaths stay open');
 r=run([[ob([0,1],[10],[1,0]),100],[ob([2,3],[11,12],[1,1]),200],[ob(L,R,[2,1]),300]]);ok(r.status=='match'&&r.matched==10,'the next round start makes it a yes');
 r=run([[ob([0],[10]),150]]);ok(r.status=='open','one against one that fits stays open');
-r=run([[ob([0,1,2,3],R,[1,0]),100],[ob([1,2,3,4],[10,11],[1,1]),200]]);ok(r.status=='match'&&r.all&&r.matched==10,'all ten seen over several looks is a yes, even with somebody dead each time');
-{const l=[];for(let i=0;i<12;i++)l.push([ob([0,1,2],i%3?[10,11]:R,[i>>2,i>>3]),100+i*60]);r=run(l.slice(0,8));ok(r.status=='open','two places empty for a few rounds: still open');r=run(l);ok(r.status=='match'&&r.fullHit===8,'the same two places empty round after round count as covered')}
+r=run([[ob([0,1,2,3],[10,11,12,13],[1,0]),100],[ob([1,2,3,4],[13,14],[1,1]),200]]);ok(r.status=='match'&&r.all&&r.matched==10,'all ten seen over several looks is a yes, even with somebody dead each time');
+{const l=[];for(let i=0;i<12;i++)l.push([ob([0,1,2],i%3?[10,11]:[10,11,12,13],[i>>2,i>>3]),100+i*60]);r=run(l.slice(0,8));ok(r.status=='open','two places empty for a few rounds: still open');r=run(l);ok(r.status=='match'&&r.fullHit===7,'the same two places empty round after round count as covered')}
 r=run([]);ok(r.status=='none','nothing seen yet');
 // --- score, time and map move the confidence, never the verdict
 const base=run([[ob(L,R,[1,0]),150]]);

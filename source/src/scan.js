@@ -13,45 +13,68 @@ export const RATES = { Clove: .75, Chamber: .49, Jett: .48, Fade: .41, Reyna: .3
 const SIZES = 90; // distinct sizes; our own cached copies expire long before the cycle repeats
 const STALE = 45000; // a picture older than this is a cached copy that somebody else asked for
 
+/** How many pictures to ask for at once. Twitch takes about a second to draw a fresh picture, whatever its size, so
+ *  nearly all the time is waiting, and waiting for many at once costs the phone little. The number grows while pictures
+ *  come back about as fast as before; it shrinks when they take much longer (slow network or phone) or fail. */
+export class Flow {
+  constructor(start = 40, most = 112) { this.limit = start; this.most = most; this.best = 0; this.took = []; this.bad = 0; this.at = Date.now(); this.healthy = true; }
+  /** ms: how long a fresh picture took, or null for a failure. */
+  note(ms) {
+    if (ms === null) this.bad++; else this.took.push(ms);
+    const n = this.took.length + this.bad; if (n < 6 || n < this.limit * .6 && Date.now() - this.at < 2500) return;
+    const m = this.took.sort((a, b) => a - b)[this.took.length >> 1] || 0; this.healthy = this.bad < n * .3;
+    if (this.bad > n * .15) this.limit = Math.max(6, this.limit >> 1);
+    else { this.best = this.best ? Math.min(this.best * 1.03, m) : m; if (m <= this.best * 1.5 + 150) this.limit = Math.min(this.most, Math.ceil(this.limit * 1.5)); else if (m > this.best * 2.2 + 300) this.limit = Math.max(8, Math.floor(this.limit * .8)); }
+    this.took = []; this.bad = 0; this.at = Date.now();
+  }
+}
+
 export class Scanner {
-  constructor({ pool, twitch, K, rates, onUpdate, small = false, parallel = 28, known = [], me = null }) { Object.assign(this, { pool, twitch, onUpdate, small, parallel }); this.known = new Set(known); this.me = me; // known: ids of streamers you remember
+  constructor({ pool, twitch, K, rates, onUpdate, small = false, known = [], me = null }) { Object.assign(this, { pool, twitch, onUpdate, small }); this.known = new Set(known); this.me = me; // known: ids of streamers you remember
     this.pop = new Popularity(K, rates); this.s = new Map(); this.target = null; this.reset(); }
-  reset() { this.s.clear(); this.done = 0; this.total = 0; this.listed = false; this.running = false; this.error = null; this.bytes = 0; this.frames = 0; this.gone = 0; this.stale = 0; this.t0 = 0; this.firstPass = 0; }
+  reset() { this.s.clear(); this.done = 0; this.total = 0; this.listed = false; this.running = false; this.error = null; this.bytes = 0; this.frames = 0; this.gone = 0; this.stale = 0; this.t0 = 0; this.firstPass = 0; this.active = 0; this.fulls = 0; this.due = Infinity; this.flow = new Flow(); }
   get counts() { let live = 0, watch = 0; for (const x of this.s.values()) { if (!x.out) live++; if (!x.out && x.n && x.next < Infinity) watch++; } return { done: this.done, total: this.total, listed: this.listed, watch }; }
 
   start(signal) {
     this.signal = signal; this.running = true; this.t0 = Date.now(); this.pass = Math.floor(Date.now() / 1000) % SIZES;
-    this.list = this._list(); this.loops = Array.from({ length: this.parallel }, () => this._loop());
+    this.list = this._list(); this._pump();
     this.lister = setInterval(() => { if (!signal.aborted && this.listed && document.visibilityState === 'visible') this._list(true); }, 150000);
-    signal.addEventListener('abort', () => { this.running = false; clearInterval(this.lister); this.onUpdate(); });
+    signal.addEventListener('abort', () => { this.running = false; clearInterval(this.lister); clearTimeout(this.timer); this.onUpdate(); });
   }
   async _list(again) {
     try {
-      await this.twitch.streams(page => { for (const u of page) { if (this.s.has(u.user_id)) continue; this.s.set(u.user_id, { id: u.user_id, login: u.user_login, name: u.user_name, lang: u.language, viewers: u.viewer_count, title: u.title, tags: u.tags, tr: new Track(), n: 0, miss: 0, fail: 0, next: 0, ev: null, fit: fit({ lang: u.language, title: u.title, tags: u.tags }, this.me) }); this.total++; } this.onUpdate(); }, this.signal, { first: [...this.known], langs: firstLangs(this.me && this.me.region) });
+      await this.twitch.streams(page => { for (const u of page) { if (this.s.has(u.user_id)) continue; this.s.set(u.user_id, { id: u.user_id, login: u.user_login, name: u.user_name, lang: u.language, viewers: u.viewer_count, title: u.title, tags: u.tags, tr: new Track(), n: 0, miss: 0, fail: 0, next: 0, ev: null, fit: fit({ lang: u.language, title: u.title, tags: u.tags }, this.me) }); this.total++; } this._pump(); this.onUpdate(); }, this.signal, { first: [...this.known], langs: firstLangs(this.me && this.me.region) });
       this.listed = true; this.error = null;
     } catch (e) { if (!again) this.error = e; if (!again && !this.s.size) this.listed = true; }
     this.onUpdate();
   }
   /** Set or change the match to look for; everything already seen is re-evaluated at once. */
-  setTarget(t) { this.target = t; const now = Date.now(); for (const x of this.s.values()) if (x.n) { x.out = false; this._judge(x, now); } this.onUpdate(); }
+  setTarget(t) { this.target = t; const now = Date.now(); for (const x of this.s.values()) if (x.n) { x.out = false; this._judge(x, now); } this._pump(); this.onUpdate(); }
 
+  /** The most promising stream that is due. Leaves the time of the next one in this.due. */
   _pick() {
-    const now = Date.now(); let best = null, bp = -1;
-    for (const x of this.s.values()) { if (x.busy || x.out || x.next > now) continue; const p = !x.n ? (this.known.has(x.id) ? 8 : x.fit.w < -.5 ? 2 + x.fit.w * .3 : 5 + x.fit.w * .5) + (x.fail ? -1 : 0) : x.ev && x.ev.status === 'match' ? 9 : x.ev && x.ev.status === 'open' ? 3 + x.ev.matched * .4 : 1; if (p > bp) { bp = p; best = x; if (p >= 9) break; } }
+    const now = Date.now(); let best = null, bp = -1; this.due = Infinity;
+    for (const x of this.s.values()) { if (x.busy || x.out) continue; if (x.next > now) { if (x.next < this.due) this.due = x.next; continue; } const p = !x.n ? (this.known.has(x.id) ? 8 : x.fit.w < -.5 ? 2 + x.fit.w * .3 : 5 + x.fit.w * .5) + (x.fail ? -1 : 0) : x.ev && x.ev.status === 'match' ? 9 : x.ev && x.ev.status === 'open' ? 3 + x.ev.matched * .4 : 1; if (p > bp) { bp = p; best = x; if (p >= 9) break; } }
     return best;
   }
-  async _loop() {
-    while (!this.signal.aborted) {
-      const x = document.visibilityState === 'visible' && navigator.onLine !== false ? this._pick() : null;
-      if (!x) { await new Promise(r => setTimeout(r, 250)); continue; }
-      x.busy = true; try { await this._look(x); } catch (e) { x.fail++; x.next = Date.now() + 1500 * x.fail; if (x.fail > 3) { x.out = true; if (!x.n) { x.n = 1; this.done++; } } } x.busy = false; this._tick();
+  /** Keep as many looks going as the flow allows, then sleep until a look ends or the next stream is due. */
+  _pump() {
+    clearTimeout(this.timer); if (!this.running) return; let nap = 500;
+    if (document.visibilityState === 'visible' && navigator.onLine !== false) while (this.active < this.flow.limit) { const x = this._pick(); if (!x) { nap = this.due - Date.now(); break; } this._work(x); }
+    this.timer = setTimeout(() => this._pump(), Math.max(20, Math.min(1000, nap)));
+  }
+  async _work(x) {
+    this.active++; x.busy = true;
+    try { await this._look(x); } catch (e) { // a stream is only given up when its own picture keeps failing, not when the network does
+      if (!e.picture) this.flow.note(null); x.fail++; x.next = Date.now() + 1500 * Math.min(6, x.fail); if (x.fail > 3 && this.flow.healthy) { x.out = true; if (!x.n) { x.n = 1; this.done++; } }
     }
+    x.busy = false; this.active--; this._tick(); this._pump();
   }
   _tick() { if (this.listed && !this.firstPass && this.total && this.done >= this.total) { this.firstPass = Date.now() - this.t0; this.onUpdate(); } }
   async _look(x) {
-    const v = (this.pass + x.n * 7 + x.fail) % SIZES, w = (this.small ? 640 : 960) + v, h = Math.round(w * 9 / 16), r = await this.pool.run('hud', { url: frameUrl(x.login, w, h), w, h, geo: x.geo });
-    this.bytes += r.bytes || 0; this.frames++; if (r.full) this.small = true; // no partial downloads on this browser: use smaller images
-    if (r.bad && x.fail < 2) throw new Error('bad image');
+    const v = (this.pass + x.n * 7 + x.fail) % SIZES, sharp = x.ev && x.ev.one != null, w = (this.small ? sharp ? 960 : 640 : sharp ? 1280 : 960) + v, h = Math.round(w * 9 / 16), r = await this.pool.run('hud', { url: frameUrl(x.login, w, h), w, h, geo: x.geo }); // a sharper picture where only one team is known
+    this.bytes += r.bytes || 0; this.frames++; if (!r.gone && !(r.age > 5000)) this.flow.note(r.took); if (!r.gone && !r.full) this.fulls = -Infinity; else if (r.full && ++this.fulls > 5) this.small = true; // no partial downloads on this browser: use smaller images
+    if (r.bad && x.fail < 2) throw Object.assign(new Error('bad image'), { picture: true });
     if (!x.n++) this.done++; x.fail = 0;
     if (r.gone) { this.gone++; x.out = true; this._drop(x); this.onUpdate(); return; }
     // never step back in time, and rather ask again in another size than trust an old copy (it may show the match before)
@@ -64,14 +87,16 @@ export class Scanner {
   /** Your region or rank changed. */
   setMe(me) { this.me = me; for (const x of this.s.values()) x.fit = fit(x, me); if (this.target) this.setTarget(this.target); }
   /** You said this streamer is not in your match: stop looking at them until you undo it or start a new match. */
-  dismiss(id, on) { const x = this.s.get(id); if (!x) return; x.no = on; if (on) x.next = Infinity; else { x.out = false; x.next = 0; if (x.n) this._judge(x, Date.now()); } this.onUpdate(); }
+  dismiss(id, on) { const x = this.s.get(id); if (!x) return; x.no = on; if (on) x.next = Infinity; else { x.out = false; x.next = 0; if (x.n) this._judge(x, Date.now()); this._pump(); } this.onUpdate(); }
   _judge(x, now) {
     if (x.no) { x.next = Infinity; return; }
     if (!this.target) { x.next = x.tr.own.size + x.tr.foe.size >= 10 ? now + 60000 : now + 25000 * (1 + x.miss); return; }
     const was = x.ev && x.ev.status, ev = x.ev = evaluate(this.target, x.tr, this.pop, 7, x.fit.w);
-    if (ev.status === 'match') { x.next = now + (ev.p > .97 && ev.seen > 3 ? 40000 : 12000); if (was !== 'match') { x.found = x.found || now; this.onMatch && this.onMatch(x); } }
+    // one whole team but not the other: look again soon, in case the other side comes into view
+    const chase = (ev.one != null || ev.matched >= 5 && ev.hits.some(h => h.length === 5)) && (x.chased || 0) < 12; if (chase) x.chased = (x.chased || 0) + 1;
+    if (ev.status === 'match') { x.next = now + (chase ? 6000 : ev.p > .97 && ev.seen > 3 ? 40000 : 12000); if (was !== 'match') { x.found = x.found || now; this.onMatch && this.onMatch(x); } }
     // open: look often enough to catch the start of a round, when everybody is alive and all agents are shown
-    else if (ev.status === 'open') x.next = now + (ev.matched >= 4 ? 9000 : 16000) + x.miss * 9000;
+    else if (ev.status === 'open') x.next = now + (chase ? 6000 : ev.matched >= 4 ? 9000 : 16000) + x.miss * 9000;
     else if (ev.status === 'none') x.next = now + Math.min(180000, 30000 * Math.max(1, x.miss));
     else { // conflict: drop, unless a delayed broadcast may still be showing the previous match or one reading looks off
       const settle = this.target.t0 ? this.target.t0 + 150000 : 0; x.rechecks = x.rechecks || 0;
