@@ -1,4 +1,4 @@
-# Test report, versions 1.1 to 1.8, 29 December 2026
+# Test report, versions 1.1 to 1.9, 30 December 2026
 
 "Real" means pictures taken from live Twitch streams that day. "Simulated" means generated or replayed data. "Tuned on" marks tests whose pictures also helped to set thresholds, so they show that nothing broke rather than how well new cases go.
 
@@ -98,13 +98,35 @@ Under difficult conditions, 900 streams unless stated:
 
 In 360 real strips, 30 had one whole team while somebody on the other side was dead, and none had a side completely covered. The webcam case was therefore tested with composed pictures only.
 
+## Added in 1.9: fewer wrong results
+
+The owner reported too many wrong results in 1.8. Cause: with only five or six agents on the board, a popular team fits dozens of streams, and every one of them was shown, however low its percentage.
+
+Method: the app's real scanner in virtual time against 2,800 streams, about the usual number of live VALORANT channels. Line-ups, deaths and covered players were drawn from the 360 real strips, one stream was in the player's match. Three situations: loading screen, loading screen without a time, mid-game screenshot. The rules were tuned on one set of random searches; "new" below is from another set of 40 searches per situation and board size.
+
+After 5 minutes, wrong streamers on screen (average, worst search) and how often the right one was on screen:
+
+| Agents on the board | 1.8 | 1.9 |
+| --- | --- | --- |
+| 8 or 10 | 0.40 (43), 99% | 0.01 (2), 100% |
+| 6 | 4.76 (84), 95% | 0.43 (8), 99% |
+| One whole team only | 4.34 (62), 95% | 0.42 (5), 97% |
+
+- After 2 minutes the right one was on screen in 91% (1.8: 97%) with 8 or 10 agents and 77% (84%) with six; the two versions ran on different random searches
+- Cutoffs from 5% to 60% were compared. 20% removed nearly all wrong ones and hardly any right ones; 60% lost up to 40% of the right ones with few agents
+- Counting the "Show" button, 1 of 480 right streamers was missing after 5 minutes: only 2 agents could be seen, and only one team was known
+- A webcam covering the streamer's whole team, ten agents known: right one shown in 95% after 3 minutes and in all 40 searches after 5
+- This is a simulation. It assumes that agents and maps are read correctly
+
+`npm test`: 66 rule tests and 27 scan tests, plus the fit tests, pass.
+
 ## Reported by the owner
 
 Version 1.1 works on a physical iPhone. Version 1.0 on a physical iPhone with a real Twitch sign-in found three streamers in the owner's match, all correct.
 
 ## Not tested
 
-- Versions 1.2 to 1.8 on a physical iPhone or with a real Twitch sign-in. WebKit on Linux is the same engine family as Safari but not the same build
+- Version 1.9 on a physical iPhone or with a real Twitch sign-in. WebKit on Linux is the same engine family as Safari but not the same build
 - Battery use
 
 ## Known limits

@@ -1,7 +1,7 @@
 // Scan scheduler. Every stream is checked once as fast as possible; afterwards only streams that could still be the
 // match are re-checked, so evidence builds up across rounds (dead agents reappear, delayed broadcasts catch up)
 // while bandwidth and battery use fall sharply.
-import { Track, Popularity, evaluate, MIN_ROUND } from './match.js';
+import { Track, Popularity, evaluate, MIN_ROUND, MIN_MATCHED, SHOW } from './match.js';
 import { addLook, sceneVerdict, solidMaps } from './scene.js';
 import { fit, firstLangs } from './fit.js';
 
@@ -63,7 +63,7 @@ export class Scanner {
   /** The most promising stream that is due. Leaves the time of the next one in this.due. */
   _pick() {
     const now = Date.now(); let best = null, bp = -1; this.due = Infinity;
-    for (const x of this.s.values()) { if (x.busy || x.out) continue; if (x.next > now) { if (x.next < this.due) this.due = x.next; continue; } const p = !x.n ? (this.known.has(x.id) ? 8 : x.fit.w < -.5 ? 2 + x.fit.w * .3 : 5 + x.fit.w * .5) + (x.fail ? -1 : 0) : x.ev && x.ev.status === 'match' ? 9 : x.ev && x.ev.status === 'open' ? 3 + x.ev.matched * .4 : 1; if (p > bp) { bp = p; best = x; if (p >= 9) break; } }
+    for (const x of this.s.values()) { if (x.busy || x.out) continue; if (x.next > now) { if (x.next < this.due) this.due = x.next; continue; } const p = !x.n ? (this.known.has(x.id) ? 8 : x.fit.w < -.5 ? 2 + x.fit.w * .3 : 5 + x.fit.w * .5) + (x.fail ? -1 : 0) : x.ev && x.ev.status === 'match' && x.ev.p >= SHOW ? 9 : x.ev && (x.ev.status === 'open' || x.ev.status === 'match') ? 3 + x.ev.matched * .4 : 1; if (p > bp) { bp = p; best = x; if (p >= 9) break; } }
     return best;
   }
   /** Keep as many looks going as the flow allows, then sleep until a look ends or the next stream is due. */
@@ -103,9 +103,9 @@ export class Scanner {
     if (x.no) { x.next = Infinity; return; }
     if (!this.target) { x.next = x.tr.own.size + x.tr.foe.size >= 10 ? now + 60000 : now + 25000 * (1 + x.miss); return; }
     const was = x.ev && x.ev.status, ev = x.ev = evaluate(this.target, x.tr, this.pop, 7, x.fit.w);
-    // one whole team but not the other: look again soon, in case the other side comes into view
-    const chase = (ev.one != null || ev.status === 'open' && ev.hits.some(h => h.length === 5)) && (x.chased || 0) < 12; if (chase) x.chased = (x.chased || 0) + 1;
-    if (ev.status === 'match') { x.next = now + (chase ? 6000 : ev.p > .97 && ev.seen > 3 ? 40000 : 12000); if (was !== 'match') { x.found = x.found || now; this.onMatch && this.onMatch(x); } }
+    // one whole team while something covers the other: look again soon, in case somebody comes into view
+    const chase = ev.status === 'open' && ev.covered && (x.chased || 0) < 12; if (chase) x.chased = (x.chased || 0) + 1;
+    if (ev.status === 'match') { x.next = now + (ev.p > .97 && ev.seen > 3 ? 40000 : ev.p < SHOW && x.tr.map ? 30000 : 12000); if (was !== 'match') x.found = x.found || now; }
     // open: look often enough to catch the start of a round, when everybody is alive and all agents are shown
     else if (ev.status === 'open') x.next = now + (chase ? 6000 : ev.matched >= 4 ? 9000 : 16000) + x.miss * 9000;
     else if (ev.status === 'none') x.next = now + (now < this.began + 120000 ? 30000 : Math.min(180000, 30000 * Math.max(1, x.miss))); // your match has only just begun: streams with a delay are still loading
@@ -115,6 +115,7 @@ export class Scanner {
       if (ev.near && x.rechecks < 5) { x.rechecks++; x.next = now + 9000; } // one odd reading: look again before ruling the stream out
        else if (now < settle) x.next = settle + Math.random() * 20000; else if (now < late) x.next = late + Math.random() * 20000; else { x.next = Infinity; x.out = true; }
     }
+    this._tell(x);
     if ((ev.status === 'match' || ev.status === 'open' && ev.matched >= 5) && !x.tr.map && !x.mapBusy && (x.mapTries || 0) < 14) this._map(x);
   }
   /** Which map is the stream on? The scenery is checked every time, the minimap on the first few looks; whichever is sure first wins. */
@@ -128,12 +129,23 @@ export class Scanner {
         const W = 1280 + v, h = Math.round(W * 9 / 16), q = await this.pool.run('minimap', { url: frameUrl(x.login, W, h), h, stretch: x.stretch || 1 });
         if (q) { this.bytes += q.bytes; if (q.map && q.map.sure && same(q)) tr.map = { name: q.map.map, sure: true, by: 'minimap', score: q.map.score }; }
       }
-      if (tr.map && this.target && same()) { x.ev = evaluate(this.target, tr, this.pop, 7, x.fit.w); this.onUpdate(); }
+      if (tr.map && this.target && same()) { x.ev = evaluate(this.target, tr, this.pop, 7, x.fit.w); this._tell(x); this.onUpdate(); }
     } catch {} finally { x.mapBusy = false; }
   }
   _drop(x) { x.next = Infinity; if (x.ev) x.ev = { ...x.ev, status: 'none' }; }
-  /** Streams that fit so far but were only seen with somebody already dead, best first. */
-  open(min = 5) { return [...this.s.values()].filter(x => !x.out && !x.no && x.ev && x.ev.status === 'open' && x.ev.matched >= min).sort((a, b) => b.ev.matched - a.ev.matched || b.ev.p - a.ev.p); }
-  /** Current candidates, best first. */
-  matches() { return [...this.s.values()].filter(x => !x.no && x.ev && x.ev.status === 'match').sort((a, b) => b.ev.p - a.ev.p || b.ev.matched - a.ev.matched); }
+  /** Report a stream once, when it first becomes a result. */
+  _tell(x) { if (!x.told && this.onMatch && x.ev.p >= SHOW && (x.ev.status === 'match' || x.ev.last && this.matches().includes(x))) { x.told = true; this.onMatch(x); } }
+  _with(f) { return [...this.s.values()].filter(x => !x.out && !x.no && x.ev && f(x.ev)).sort((a, b) => b.ev.p - a.ev.p || b.ev.matched - a.ev.matched); }
+  /** Results, best first. One whole team alone only counts once everybody was checked and nothing better turned up. */
+  matches() { const m = this._with(e => e.status === 'match' && e.p >= SHOW); return m.length || !this.firstPass ? m : this._with(e => e.last && e.p >= SHOW); }
+  /** Good candidates that were only seen with somebody dead so far, best first. */
+  open() { return this._with(e => e.status === 'open' && e.matched >= MIN_MATCHED && e.p >= SHOW); }
+  /** Everybody was checked and nobody is likely: rather show the best of what is left than lose the right one. Never one whose
+   *  map or score speaks against it. Fewer than six agents count here if six looks brought no more: then something on the stream hides the others. */
+  maybe() {
+    const sure = this.matches(); if (!this.firstPass || sure.some(x => x.ev.p >= .6)) return []; const shown = new Set([...sure, ...this.open()]);
+    return this._with(e => (e.status === 'match' || e.last || e.status === 'open' && (e.matched >= MIN_MATCHED || e.matched >= 4 && e.seen >= 6)) && e.mapFit !== false && e.scoreFit !== false).filter(x => !shown.has(x)).slice(0, 5);
+  }
+  /** All others that no agent contradicts: most likely other matches with the same popular agents. Only shown when asked for. */
+  rest() { const shown = new Set([...this.matches(), ...this.open(), ...this.maybe()]); return this._with(e => e.status === 'match' || e.status === 'open' && (e.matched >= 5 || e.matched >= 3 && e.seen >= 6)).filter(x => !shown.has(x)); }
 }

@@ -5,19 +5,23 @@
 //       overlay are left out of the count, and at least six agents agree in total. Looks with dead players can add up
 //       to a yes only once all ten agents have been seen, or when the same places stay empty round after round
 //       (then something on the stream covers them).
-//       Also from one whole team: all five of a side read in one look and on the board as one team, whatever hides the
-//       other side (a webcam, or deaths). Popular teams repeat (1 in 428 pairs of real teams), so such a stream is
-//       looked at again more often until the other side, the map or the score settles it. Two and three do not count.
+//       One whole team is only a last resort (`last`): all five of a side read in one look and on the board as one team,
+//       while the other side stays completely covered at several looks over a minute. Dead players do not count as
+//       covered, they are back next round. Popular teams repeat (1 in 428 pairs of real teams). Two and three never count.
 // OPEN  everything else: too few agents yet, or only looks at which somebody was already dead.
-// Score, match time and map never decide; they only move the confidence.
+// Score, match time and map never decide; they only move the confidence. Anything below SHOW is kept out of the results
+// but stays under watch. 20% was the best cutoff in simulated searches of 2,800 streams, see TESTING.md.
 //
 // Agents are indices into the agent list. A target is {teams:[[..],[..]], sure:[[..],[..]], map, mapSure, t0, score, t0Sure};
 // team 0 is the player's own. sure (optional) marks which board agents are certain; a doubtful one can support a match
 // but the agent actually seen in its place never counts against it.
 
 export const MIN_MATCHED = 6;
-/** How many more agents the board needs before a search makes sense: six in total, or one whole team. */
-export const missing = teams => Math.max(0, Math.min(MIN_MATCHED - teams.flat().filter(x => x != null).length, ...teams.map(t => 5 - t.filter(x => x != null).length)));
+export const SHOW = .2;
+/** How many more agents the board needs before a search makes sense. */
+export const missing = teams => Math.max(0, MIN_MATCHED - teams.flat().filter(x => x != null).length);
+/** Only one whole team is known: a search is possible, but much less certain. */
+export const teamOnly = teams => missing(teams) > 0 && teams.some(t => t.length === 5 && t.every(x => x != null));
 // Prior probability that an arbitrary live VALORANT stream is in this very match (region, rank and time already
 // make most streams impossible, but there are still thousands of simultaneous matches).
 const PRIOR = 1 / 3000;
@@ -27,7 +31,7 @@ export const MIN_ROUND = 50;
 /** Everything seen so far in the match a stream is showing. */
 export class Track {
   constructor() { this.reset(); this.frames = 0; this.hud = 0; this.last = 0; this.low = 0; }
-  reset() { this.own = new Map(); this.foe = new Map(); this.score = null; this.scoreT = 0; this.map = null; this.since = 0; this.seen = 0; this.full = null; this.peak = null; this.team = [null, null]; this.rounds = new Set(); this.view = null; this.low = 0; }
+  reset() { this.own = new Map(); this.foe = new Map(); this.score = null; this.scoreT = 0; this.map = null; this.since = 0; this.seen = 0; this.full = null; this.peak = null; this.team = [null, null]; this.cover = [null, null]; this.rounds = new Set(); this.view = null; this.low = 0; }
   /** obs: result of readHud, t: capture time in ms. */
   add(obs, t) {
     this.frames++; this.last = t; if (!obs) return; this.hud++;
@@ -40,6 +44,8 @@ export class Track {
       const e = m.get(a.agent) || { n: 0, sure: false, q: 0 }; e.n++; if (!a.part) { e.w = (e.w || 0) + 1; e.sure = e.sure || a.sure || e.w >= 2; } e.q = Math.max(e.q, a.score); m.set(a.agent, e);
     }
     [obs.left, obs.right].forEach((side, s) => { if (side.length === 5) this.team[s] = side.map(a => a.agent); }); // a whole team at one look
+    // cover[s]: looks at which side s was read whole while the other one was completely covered
+    [obs.left, obs.right].forEach((side, s) => { if (side.length === 5 && (obs.hidden || [0, 0])[1 - s] === 5) { const c = this.cover[s] = this.cover[s] || { n: 0, from: t }; c.n++; c.to = t; } });
     if (obs.score && !this.low) { this.score = obs.score; this.scoreT = t; this.rounds.add(obs.score.join()); }
     const n = obs.left.length + obs.right.length; this.view = { n, dead: obs.dead || [0, 0], hidden: obs.hidden || [0, 0], clean: !!obs.clean, t };
     const look = { n, hidden: obs.hidden || [0, 0], t, own: obs.left.map(a => a.agent), foe: obs.right.map(a => a.agent) };
@@ -102,7 +108,9 @@ export function evaluate(target, tr, pop, nMaps = 7, extra = 0) {
   const all = tr.own.size === 5 && tr.foe.size === 5 && !r.soft.length; // everybody has been seen over several looks
   const enough = r.matched >= MIN_MATCHED && (all || best && r.full >= Math.min(best.n - r.soft.length, MIN_MATCHED));
   const one = !enough && r.whole.length && !r.soft.length ? swapped ? 1 - r.whole[0] : r.whole[0] : null; // the board's team that was seen whole, when that is all there is
-  return { ...out, all, one, status: enough || one !== null ? 'match' : 'open' };
+  const c = one === null ? null : tr.cover[r.whole[0]], far = one === null ? null : target.teams[1 - one];
+  const last = one !== null && r.matched === 5 && (far.every(a => a == null) || !!c && c.n >= 3 && c.to - c.from >= 60000);
+  return { ...out, all, one, last, covered: !!c, status: enough ? 'match' : 'open' };
 }
 
 export const label = p => p >= .9 ? 'Very likely' : p >= .6 ? 'Likely' : 'Possible';

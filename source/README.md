@@ -28,10 +28,12 @@ Any static HTTPS host works the same way.
 
 - **No**: a clearly read agent is not on your board. One is enough, in any phase of the round, even if only two players are alive. Nothing else rules a stream out.
 - **Yes**: at a moment when nobody is dead, every visible agent is on your board. Players covered by an overlay are left out of the count, so 7 of 7 visible is a yes. At least six agents must agree.
-- **Yes, from one whole team**: all five agents of one side are read in a single look and are one of your two teams. The other side may be hidden by a webcam or dead. Two of one team and three of the other do not count. Popular teams repeat, so such a result usually starts with a low percentage, and the app looks again every 6 s, up to 12 times, for the other side, the map and the score. A contradicting agent still rules the stream out.
+- **Shown only from 20%**: agents, map, score and match time give a percentage. Results and "Still checking" need at least 20%, or they stay hidden while the app keeps watching them.
+- **Lower cutoff when nobody is likely**: once everybody was checked and no result has 60%, up to five of the best remaining streams are shown under "Not sure, but not ruled out". Never one that an agent, the map or the score speaks against. The rest that no agent contradicts is behind a "Show" button.
+- **One whole team is a last resort**: all five of one side read in one look, while the other side stays completely covered (not dead) at three looks over a minute. It only shows after everybody was checked and if nothing better was found.
 - **Still checking**: everything fits so far, but somebody was dead at every look. The next round start decides. Looks with dead players can add up to a yes only once all ten agents have been seen, or when the same places stay empty for four rounds or more, which means something covers them.
 - Score, match time and map only change the percentage.
-- A search can start with six agents, or with one whole team.
+- A search needs six agents. With eight or more there are far fewer lookalikes. If only one whole team is known, a second button allows a less certain search.
 
 ### Speed
 

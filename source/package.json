@@ -1,6 +1,6 @@
 {
   "name": "lobbylens",
-  "version": "1.8.0",
+  "version": "1.9.0",
   "private": true,
   "type": "module",
   "scripts": { "build": "node build.mjs", "test": "node tests/match.mjs && node tests/fit.mjs && node tests/scan.mjs", "photo": "node tests/photo.mjs", "train": "python3 tools/train_scene.py" },

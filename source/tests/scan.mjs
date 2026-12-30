@@ -25,10 +25,18 @@ async function scan(what, o = {}) {
   const r = await scan((u, t) => u === 'me' ? see(L, R) : other(+u.slice(5)), { n: 900, extra: ['me'] });
   ok(Object.keys(r.log).length === 901 && Object.entries(r.log).every(([u, k]) => k.length === 1 || u === 'me' && k[1] - k[0] > 11000), 'everybody is looked at once, the match again after 12 s'); ok(r.s.firstPass < 20000, 'in under 20 s: ' + r.s.firstPass); ok(r.most.max > 100 && r.most.max <= 112, 'about a hundred at once: ' + r.most.max); ok(r.yes() === 'me', 'only the right one'); r.end();
 }
-{ // one whole team: shown, and looked at again after a few seconds until the other side is seen
-  let back = 0; const r = await scan((u, t) => u === 'cam' ? see(back ? [0, 1] : [], R, { hidden: [back ? 3 : 5, 0] }) : u === 'half' ? see([0, 1], [10, 11, 12], { hidden: [3, 2] }) : other(1), { n: 50, extra: ['cam', 'half'] });
-  ok(r.yes() === 'cam', 'one whole team counts, two and three do not'); ok(r.s.s.get('cam').ev.one === 1, 'and says so'); await r.more(20000); const k = r.log.cam; ok(k.length >= 3 && k[1] - k[0] < 9000, 'again after 6 s: ' + k.map(x => x - k[0])); ok(r.log.half.length >= 2, 'the other one stays under watch');
-  back = 1; await r.more(9000); const e = r.s.s.get('cam').ev; ok(e.one === null && e.matched === 7, 'two more seen: seven of seven'); r.end();
+{ // one whole team is a last resort: shown only after everybody was checked, when the other side stays covered and nothing better is there
+  let back = 0, better = 0; const told = [], r = await scan((u, t) => u === 'cam' ? see(back ? [0, 1] : [], R, { hidden: [back ? 3 : 5, 0] }) : u === 'dead' ? see([], R) : u === 'half' ? see([0, 1], [10, 11, 12], { hidden: [3, 2] }) : u === 'me' && better ? see(L, R) : other(1), { n: 50, extra: ['cam', 'dead', 'half'] });
+  r.s.onMatch = x => told.push(x.login); r.s._map = async () => {}; const all = () => [...r.s.matches(), ...r.s.open(), ...r.s.maybe()].map(x => x.login).join();
+  ok(all() === '', 'nothing yet right after the first pass: ' + all()); const k = r.log.cam; await r.more(20000); ok(k.length >= 3 && k[1] - k[0] < 9000, 'but looked at again after 6 s'); await r.more(70000);
+  ok(all() === 'cam', 'then the covered one, not the dead one nor two and three: ' + all()); back = 1; await r.more(12000); const e = r.s.s.get('cam').ev; ok(e.status === 'match' && e.matched === 7 && r.yes() === 'cam', 'two more seen: an ordinary result'); ok(told.join() === 'cam', 'told once: ' + told); r.end();
+}
+{ // the lower cutoff: only when nobody is likely, best five at most, never against the map or the score
+  const P = [[0, 1, 2, null, null], [10, 11, 12, null, null]], pop = Float64Array.from({ length: 30 }, () => .75), r = await scan(u => +u.slice(5) < 9 ? see([0, 1, 2, 20, 21], [10, 11, 12, 22, 23]) : u === 'me' ? see([0, 1, 2, 3, 4], [10, 11, 12, 13, 14]) : other(1), { n: 60, target: { teams: P, map: 'Bind', t0: null } });
+  r.s._map = async () => {}; r.s.pop.c = pop; r.s.pop.n = 1; const S = r.s, re = () => { for (const x of S.s.values()) if (x.n && !x.out) S._judge(x, Date.now()); }; re();
+  ok(S.matches().length === 0 && S.maybe().length === 5 && S.rest().length === 4, `five shown, four behind the button: ${S.matches().length} ${S.maybe().length} ${S.rest().length}`);
+  const bad = S.maybe().map(x => x.login); S.s.get(bad[0]).tr.map = { name: 'Haven', sure: true }; re(); ok(!S.maybe().some(x => x.login === bad[0]) && S.rest().some(x => x.login === bad[0]), 'not with another map');
+  const x = S.s.get(bad[1]); x.ev = { ...x.ev, p: .8 }; ok(S.maybe().length === 0 && S.matches().length === 1, 'none once somebody is likely'); r.end();
 }
 for (const clock of [0, 3e5, -6e4, 4e7]) { // old copies, also as the very first answers, whatever the phone's clock says
   const r = await scan((u, t, old) => u === 'me' && !old ? see(L, R) : other(1), { n: 300, extra: ['me'], clock, old: (u, k) => k === 1 && (u === 'me' || +u.slice(5) % 5 < 2) });
