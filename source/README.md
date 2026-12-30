@@ -31,6 +31,12 @@ Any static HTTPS host works the same way.
 - **Still checking**: everything fits so far, but somebody was dead at every look. The next round start decides. Looks with dead players can add up to a yes only once all ten agents have been seen, or when the same places stay empty for four rounds or more, which means something covers them.
 - Score, match time and map only change the percentage.
 
+### Speed
+
+Twitch takes about 1.3 s to draw a fresh preview, whatever its size, so a search is mostly waiting. The app therefore waits for many pictures at once (`Flow` in `scan.js`): it starts with 40 and goes up to 112 as long as the waiting time stays the same, and down when the connection or Twitch gets slower. A browser that only gets an HTTP/1.1 connection is limited to 6 by itself.
+
+The work per picture is kept small by quick checks before exact ones: every place is first compared with all agents on a 6 x 6 grid, and only the likely ones in full. Pictures without a HUD used to cost the most, because the reader tried every possible layout; now one quick pass over the strip shows whether there is anything to look for.
+
 ### About you
 
 Region (`fit.js`) decides who is checked first and shifts the percentage slightly. It never rules anyone in or out, and with nothing set the app behaves as before. Languages follow from the region:

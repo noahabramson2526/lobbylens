@@ -3,8 +3,8 @@
 // top ~8% of the frame, so decoding (and downloading) only the first few MCU rows is enough. This decoder
 // stops at the requested row, tolerates truncated files and skips the IDCT outside the requested columns.
 const ZZ = new Uint8Array([0, 1, 8, 16, 9, 2, 3, 10, 17, 24, 32, 25, 18, 11, 4, 5, 12, 19, 26, 33, 40, 48, 41, 34, 27, 20, 13, 6, 7, 14, 21, 28, 35, 42, 49, 56, 57, 50, 43, 36, 29, 22, 15, 23, 30, 37, 44, 51, 58, 59, 52, 45, 38, 31, 39, 46, 53, 60, 61, 54, 47, 55, 62, 63]);
-const C = new Float32Array(64);
-for (let u = 0; u < 8; u++) for (let x = 0; x < 8; x++) C[u * 8 + x] = (u ? 0.5 : Math.SQRT1_2 / 2) * Math.cos((2 * x + 1) * u * Math.PI / 16);
+// Scale factors of the fast inverse DCT (Arai, Agui, Nakajima); they are folded into the quantisation tables.
+const AAN = [1, 1.387039845, 1.306562965, 1.175875602, 1, .785694958, .5411961, .275899379];
 const EOF = { eof: 1 };
 
 function huff(lens, vals) {
@@ -53,7 +53,7 @@ export function decodeTop(b, y1 = Infinity, x0 = 0, x1 = Infinity) {
   const mw = 8 * f.hm, mh = 8 * f.vm, mx = Math.ceil(f.w / mw), my = Math.ceil(f.h / mh);
   const m0 = Math.max(0, Math.floor(x0 / mw)), m1 = Math.min(mx, Math.ceil(Math.min(x1, f.w) / mw)), rowsM = Math.min(my, Math.ceil(Math.min(y1, f.h) / mh));
   const W = (m1 - m0) * mw, H = rowsM * mh;
-  for (const c of f.c) { c.sw = (m1 - m0) * c.h * 8; c.buf = new Uint8Array(c.sw * rowsM * c.v * 8); c.pred = 0; }
+  for (const c of f.c) { c.sw = (m1 - m0) * c.h * 8; c.buf = new Uint8ClampedArray(c.sw * rowsM * c.v * 8); c.pred = 0; c.ft = Float32Array.from(c.qt, (q, i) => q * AAN[i >> 3] * AAN[i & 7] / 8); }
   let p = f.data, acc = 0, n = 0, dead = false; const L = b.length, blk = new Float32Array(64), tmp = new Float32Array(64);
   const fill = () => {
     while (n <= 24) {
@@ -73,14 +73,18 @@ export function decodeTop(b, y1 = Infinity, x0 = 0, x1 = Infinity) {
   };
   const bits = s => { if (n < s) fill(); n -= s; const v = (acc >>> n) & ((1 << s) - 1); return v < 1 << (s - 1) ? v - (1 << s) + 1 : v; };
   const idct = (o, sw, dst) => {
-    for (let y = 0; y < 8; y++) { // rows
-      const i = y * 8; let any = 0; for (let u = 1; u < 8; u++) if (blk[i + u] !== 0) { any = 1; break; }
-      if (!any) { const v = blk[i] * C[0]; for (let x = 0; x < 8; x++) tmp[i + x] = v; continue; }
-      for (let x = 0; x < 8; x++) { let s = 0; for (let u = 0; u < 8; u++) s += blk[i + u] * C[u * 8 + x]; tmp[i + x] = s; }
+    for (let x = 0; x < 8; x++) { // columns
+      const c0 = blk[x], c1 = blk[8 + x], c2 = blk[16 + x], c3 = blk[24 + x], c4 = blk[32 + x], c5 = blk[40 + x], c6 = blk[48 + x], c7 = blk[56 + x];
+      if (c1 === 0 && c2 === 0 && c3 === 0 && c4 === 0 && c5 === 0 && c6 === 0 && c7 === 0) { tmp[x] = tmp[8 + x] = tmp[16 + x] = tmp[24 + x] = tmp[32 + x] = tmp[40 + x] = tmp[48 + x] = tmp[56 + x] = c0; continue; }
+      const p = c0 + c4, q = c0 - c4, r = c2 + c6, t = (c2 - c6) * 1.414213562 - r, a0 = p + r, a3 = p - r, a1 = q + t, a2 = q - t;
+      const z13 = c5 + c3, z10 = c5 - c3, z11 = c1 + c7, z12 = c1 - c7, b7 = z11 + z13, z5 = (z10 + z12) * 1.847759065, b6 = z5 - 2.61312593 * z10 - b7, b5 = (z11 - z13) * 1.414213562 - b6, b4 = 1.0823922 * z12 - z5 + b5;
+      tmp[x] = a0 + b7; tmp[56 + x] = a0 - b7; tmp[8 + x] = a1 + b6; tmp[48 + x] = a1 - b6; tmp[16 + x] = a2 + b5; tmp[40 + x] = a2 - b5; tmp[32 + x] = a3 + b4; tmp[24 + x] = a3 - b4;
     }
-    for (let x = 0; x < 8; x++) for (let y = 0; y < 8; y++) {
-      let s = 128.5; for (let v = 0; v < 8; v++) s += tmp[v * 8 + x] * C[v * 8 + y];
-      dst[o + y * sw + x] = s < 0 ? 0 : s > 255 ? 255 : s;
+    for (let y = 0; y < 64; y += 8, o += sw) { // rows
+      const c0 = tmp[y] + 128, c1 = tmp[y + 1], c2 = tmp[y + 2], c3 = tmp[y + 3], c4 = tmp[y + 4], c5 = tmp[y + 5], c6 = tmp[y + 6], c7 = tmp[y + 7];
+      const p = c0 + c4, q = c0 - c4, r = c2 + c6, t = (c2 - c6) * 1.414213562 - r, a0 = p + r, a3 = p - r, a1 = q + t, a2 = q - t;
+      const z13 = c5 + c3, z10 = c5 - c3, z11 = c1 + c7, z12 = c1 - c7, b7 = z11 + z13, z5 = (z10 + z12) * 1.847759065, b6 = z5 - 2.61312593 * z10 - b7, b5 = (z11 - z13) * 1.414213562 - b6, b4 = 1.0823922 * z12 - z5 + b5;
+      dst[o] = a0 + b7; dst[o + 7] = a0 - b7; dst[o + 1] = a1 + b6; dst[o + 6] = a1 - b6; dst[o + 2] = a2 + b5; dst[o + 5] = a2 - b5; dst[o + 4] = a3 + b4; dst[o + 3] = a3 - b4; // the target array rounds and clamps
     }
   };
   let done = 0, rst = f.ri;
@@ -94,17 +98,17 @@ export function decodeTop(b, y1 = Infinity, x0 = 0, x1 = Infinity) {
         const inx = m >= m0 && m < m1;
         for (const c of f.c) for (let v = 0; v < c.v; v++) for (let h = 0; h < c.h; h++) {
           const s = sym(c.dc); if (s) c.pred += bits(s);
-          if (inx) { blk.fill(0); blk[0] = c.pred * c.qt[0]; }
+          if (inx) { blk.fill(0); blk[0] = c.pred * c.ft[0]; }
           let hi = 0;
           for (let k = 1; k < 64; k++) {
             const rs = sym(c.ac), sz = rs & 15; k += rs >> 4;
             if (!sz) { if (rs === 0xf0) continue; break; }
-            const val = bits(sz); if (inx && k < 64) { const z = ZZ[k]; blk[z] = val * c.qt[z]; hi = 1; }
+            const val = bits(sz); if (inx && k < 64) { const z = ZZ[k]; blk[z] = val * c.ft[z]; hi = 1; }
           }
           if (inx) {
             const o = (r * c.v + v) * 8 * c.sw + ((m - m0) * c.h + h) * 8;
             if (hi) idct(o, c.sw, c.buf);
-            else { let d = blk[0] * .125 + 128.5; d = d < 0 ? 0 : d > 255 ? 255 : d; for (let y = 0; y < 8; y++) c.buf.fill(d, o + y * c.sw, o + y * c.sw + 8); }
+            else { const d = Math.round(blk[0] + 128); for (let y = 0; y < 8; y++) c.buf.fill(d, o + y * c.sw, o + y * c.sw + 8); }
           }
         }
       }
@@ -112,18 +116,15 @@ export function decodeTop(b, y1 = Infinity, x0 = 0, x1 = Infinity) {
     }
   } catch (e) { if (e !== EOF) throw e; }
   // colour conversion (centred bilinear chroma upsampling, like libjpeg/ImageIO)
-  const out = new Uint8Array(W * done * mh * 3), Y = f.c[0], Cb = f.c[1], Cr = f.c[2], h1 = done * mh;
-  for (let y = 0; y < h1; y++) {
-    if (!Cb) { for (let x = 0; x < W; x++) { const o = (y * W + x) * 3; out[o] = out[o + 1] = out[o + 2] = Y.buf[y * Y.sw + x]; } continue; }
-    const cy = (y + .5) * Cb.v / f.vm - .5, chh = done * Cb.v * 8, y0 = Math.max(0, Math.floor(cy)), y2 = Math.min(chh - 1, y0 + 1), fy = Math.max(0, cy - y0);
-    for (let x = 0; x < W; x++) {
-      const cx = (x + .5) * Cb.h / f.hm - .5, xa = cx < 0 ? 0 : cx | 0, xb = xa + 1 < Cb.sw ? xa + 1 : xa, fx = cx < 0 ? 0 : cx - xa;
-      const a = (1 - fx) * (1 - fy), bb = fx * (1 - fy), c = (1 - fx) * fy, d = fx * fy, i0 = y0 * Cb.sw, i1 = y2 * Cb.sw;
-      const u = a * Cb.buf[i0 + xa] + bb * Cb.buf[i0 + xb] + c * Cb.buf[i1 + xa] + d * Cb.buf[i1 + xb] - 128;
-      const v = a * Cr.buf[i0 + xa] + bb * Cr.buf[i0 + xb] + c * Cr.buf[i1 + xa] + d * Cr.buf[i1 + xb] - 128;
-      const l = Y.buf[((y * Y.v / f.vm) | 0) * Y.sw + ((x * Y.h / f.hm) | 0)] + .5, o = (y * W + x) * 3;
-      const R = l + 1.402 * v, G = l - .344136 * u - .714136 * v, B = l + 1.772 * u;
-      out[o] = R < 0 ? 0 : R > 255 ? 255 : R; out[o + 1] = G < 0 ? 0 : G > 255 ? 255 : G; out[o + 2] = B < 0 ? 0 : B > 255 ? 255 : B;
+  const out = new Uint8ClampedArray(W * done * mh * 3), Y = f.c[0], Cb = f.c[1], Cr = f.c[2], h1 = done * mh;
+  if (!Cb) for (let y = 0, o = 0; y < h1; y++) for (let x = 0; x < W; x++, o += 3) out[o] = out[o + 1] = out[o + 2] = Y.buf[y * Y.sw + x];
+  else {
+    const n = Cb.sw, u0 = new Float32Array(n), v0 = new Float32Array(n), xa = new Uint16Array(W), xb = new Uint16Array(W), fx = new Float32Array(W), xl = new Uint16Array(W), chh = done * Cb.v * 8;
+    for (let x = 0; x < W; x++) { const cx = (x + .5) * Cb.h / f.hm - .5; xa[x] = cx < 0 ? 0 : cx | 0; xb[x] = xa[x] + 1 < n ? xa[x] + 1 : xa[x]; fx[x] = cx < 0 ? 0 : cx - xa[x]; xl[x] = (x * Y.h / f.hm) | 0; }
+    for (let y = 0, o = 0; y < h1; y++) {
+      const cy = (y + .5) * Cb.v / f.vm - .5, y0 = Math.max(0, Math.floor(cy)), y2 = Math.min(chh - 1, y0 + 1), fy = Math.max(0, cy - y0), i0 = y0 * n, i1 = y2 * n, l0 = ((y * Y.v / f.vm) | 0) * Y.sw;
+      for (let i = 0; i < n; i++) { const a = Cb.buf[i0 + i], b = Cr.buf[i0 + i]; u0[i] = a + (Cb.buf[i1 + i] - a) * fy - 128; v0[i] = b + (Cr.buf[i1 + i] - b) * fy - 128; } // first along y, then along x
+      for (let x = 0; x < W; x++, o += 3) { const a = xa[x], b = xb[x], g = fx[x], u = u0[a] + (u0[b] - u0[a]) * g, v = v0[a] + (v0[b] - v0[a]) * g, l = Y.buf[l0 + xl[x]]; out[o] = l + 1.402 * v; out[o + 1] = l - .344136 * u - .714136 * v; out[o + 2] = l + 1.772 * u; }
     }
   }
   return { data: out, width: W, height: h1, ch: 3, x0: m0 * mw, fullW: f.w, fullH: f.h, complete: done === rowsM, bytes: p };

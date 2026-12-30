@@ -1,4 +1,4 @@
-# Test report, versions 1.1 to 1.5, 29 December 2026
+# Test report, versions 1.1 to 1.7, 29 December 2026
 
 "Real" means pictures taken from live Twitch streams that day. "Simulated" means generated or replayed data. "Tuned on" marks tests whose pictures also helped to set thresholds, so they show that nothing broke rather than how well new cases go.
 
@@ -33,7 +33,7 @@ The true map in these tests came from the app's minimap reader. Single frames ar
 | --- | --- |
 | Rules: covered players, dead players, two players left, reversed teams, wrong map, impossible score, doubtful photo reading, match change | 39 of 39 pass |
 | Whole app against a stand-in Twitch playing real frame sequences, 900 streams, Chrome and WebKit | Only the right streamers found. Same result in Chrome with 20% of the pictures replaced by old ones from other matches |
-| 3,000 streams in Chrome | 57 s, 45 MB, only the right streamer found |
+| 3,000 streams in Chrome, with a stand-in that answers at once | 57 s, 45 MB, only the right streamer found. See 1.7 for realistic waiting times |
 | Phone photos of loading screens: angle, blur, glare, moire. 90 light to moderate | 767 of 780 agents, 0 wrong. 12 guesses for covered players, all marked "please check" |
 | The same, 30 severe photos | 211 of 260 agents. 7 wrong and 19 guesses for covered players, all marked "please check" |
 | Mid-game screenshots (4) and photos (20, tuned on) | 40 of 40; 182 of 200 with 5 wrong |
@@ -49,13 +49,50 @@ The true map in these tests came from the app's minimap reader. Single frames ar
 
 The weights are judgement. How much sooner this finds real streamers has not been measured.
 
+## Added in 1.7: speed
+
+Old is 1.6, new is 1.7, on the same machine. The stand-in Twitch waits as long as the real one did that day (10% of fresh pictures within 0.46 s, half within 1.3 s, 90% within 1.85 s).
+
+| Test | Old | New |
+| --- | --- | --- |
+| 900 streams, Chrome: everyone checked | 86 to 89 s | 15 s |
+| The same: right streamer on screen | 17 to 18 s | 4 to 5 s |
+| 3,000 streams, Chrome: everyone checked | 290 s | 41 s |
+| The same: right streamer on screen | 151 s | 22 s |
+| 900 streams, WebKit: everyone checked | 60 s | 17 to 24 s |
+| 900 streams over a slow connection (2 Mbit/s) | 92 s | 59 to 61 s |
+| Data for 3,000 streams | 46 MB | 48 MB |
+| Work per picture, 28 live channels on the real Twitch | 39.5 ms | 13.2 ms |
+| Reading a loading-screen photo, 19 pictures | 5.2 s | 2.4 s |
+
+Same accuracy:
+
+| Test | Result |
+| --- | --- |
+| Old and new reader on 4,076 pictures of real HUD strips at several sizes | 5 differ. In 3 the new one is right and the old one was wrong, in 1 both are wrong, and 1 is a half-covered agent that only the old one named |
+| The 360 hand-checked strips at full quality, and 28 live channels | Read identically |
+| Loading screens, mid-game screenshots and photos, simulated phone photos, the owner's three screenshots | Same counts as in the tables above |
+
+Under difficult conditions, 900 streams unless stated:
+
+| Test | Result |
+| --- | --- |
+| Real Twitch image server, 1,200 fresh pictures, up to 112 at once | 16 s, every request answered, waiting time unchanged |
+| 20% old pictures from other matches | Only the right streamers found. This test showed that an old picture was trusted when it was the very first to arrive; fixed in 1.7 |
+| 10% of requests refused | 28 to 31 s, nobody lost. Version 1.6 took a refused request for a stream that had ended |
+| Server that allows 40 pictures a second | 40 s, nobody lost |
+| HTTP/1.1 only, 300 streams | 68 s. The browser's own limit of 6 connections applies |
+| Partial downloads blocked, 300 streams | 66 s and 21 MB, right streamers found |
+
+`npm test` also runs the scan in virtual time: order, repeats, old pictures, wrong phone clock, refused requests.
+
 ## Reported by the owner
 
 Version 1.1 works on a physical iPhone. Version 1.0 on a physical iPhone with a real Twitch sign-in found three streamers in the owner's match, all correct.
 
 ## Not tested
 
-- Versions 1.2 to 1.5 on a physical iPhone or with a real Twitch sign-in. WebKit on Linux is the same engine family as Safari but not the same build
+- Versions 1.2 to 1.7 on a physical iPhone or with a real Twitch sign-in. WebKit on Linux is the same engine family as Safari but not the same build
 - Battery use
 
 ## Known limits
@@ -66,4 +103,4 @@ Version 1.1 works on a physical iPhone. Version 1.0 on a physical iPhone with a 
 - Not found: streams outside the VALORANT category, gameplay shown in a small window, streams with a hidden HUD
 - iPhone pauses web apps when the screen locks or you switch apps
 
-Speeds were measured on a 2-core cloud machine, not an iPhone.
+All speeds were measured on a 2-core cloud machine, not an iPhone.

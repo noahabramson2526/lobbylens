@@ -1,5 +1,5 @@
 // Reads the in-game HUD from the top strip of a frame: up to five living agents per side.
-import { samplePatch, correlate, top2 } from './agents.js';
+import { samplePatch, samplePatches, correlate, scout, top2 } from './agents.js';
 import { readScore } from './digits.js';
 
 // HUD geometry in 1080p units, measured from real frames. x is the distance from the screen centre.
@@ -52,14 +52,10 @@ export function bareBar(img, m, cx, cy, s, st, tints = [BAR[m].o]) {
 
 /** Score one slot. (cx,cy,w,h) in image pixels; jit = jitter offsets in pixels. */
 function slot(img, bank, mirror, cx, cy, w, h, jx, jy, best) {
-  const p = patchBuf(bank.t); let top = -1, ox = 0, oy = 0; best.fill(-1);
-  for (const dy of jy) for (const dx of jx) {
-    samplePatch(img, cx + dx, cy + dy, w, h, bank.t, p);
-    const s = correlate(bank, mirror, p, best); if (s > top) { top = s; ox = dx; oy = dy; }
-  }
+  let top = -1, ox = 0, oy = 0; best.fill(-1);
+  samplePatches(img, cx, cy, w, h, bank.t, jx, jy, patchBuf(bank.t), (p, dx, dy) => { const s = correlate(bank, mirror, p, best); if (s > top) { top = s; ox = dx; oy = dy; } });
   return { top, ox, oy };
 }
-
 
 /* ---------- geometry ---------- */
 const X = (g, m, k) => g.cx + (m ? 1 : -1) * (HUD.first + HUD.step * k) * g.s * g.st;
@@ -82,9 +78,8 @@ function track(img, lo, g0, buf) {
 /** Full search along the bar for unusual setups: any horizontal stretch, or a HUD that is not centred. */
 function sweep(img, lo, g0, buf) {
   const hits = [];
-  for (const st of [1, 1.2, 1.44]) for (const m of [0, 1]) { const g = { ...g0, st }, raw = []; for (let x = 10 * g.s; x < img.width - 10 * g.s; x += 5 * g.s) { slot(img, lo, m, x, g.y, HUD.size * g.s * st, HUD.size * g.s, [0], [-1.5 * g.s, 1.5 * g.s], buf); const t = top2(buf); if (t.score > .55) raw.push({ m, st, x, q: t.score }); }
-    raw.sort((p, q) => q.q - p.q); const keep = []; for (const h of raw) if (keep.every(z => Math.abs(z.x - h.x) > 24 * g.s) && keep.length < 9) keep.push(h);
-    for (const h of keep) { const r = seek(img, lo, m, h.x, g.y, g, 4, 1.6, buf); if (strong(r)) hits.push({ m, x: r.x, y: r.y, q: r.score }); } }
+  for (const st of [1, 1.2, 1.44]) for (const m of [0, 1]) { const g = { ...g0, st };
+    for (const h of scout(img, lo, m, g.y, HUD.size * g.s * st, HUD.size * g.s, 10 * g.s, img.width - 10 * g.s, 5 * g.s, 24 * g.s, .64, 9)) { const r = seek(img, lo, m, h.x, g.y, g, 4, 1.6, buf); if (strong(r)) hits.push({ m, x: r.x, y: r.y, q: r.score }); } }
   const H = []; for (const h of hits.sort((p, q) => q.q - p.q)) if (H.every(z => z.m !== h.m || Math.abs(z.x - h.x) > 16 * g0.s)) H.push(h);
   if (H.length < 3) return null; let best = null;
   const judge = (cx, st) => { if (st < .94 || st > 1.62) return; let q = 0; const P = []; for (const h of H) { const u = (h.m ? 1 : -1) * (h.x - cx) / (g0.s * st), k = Math.round((u - HUD.first) / HUD.step), e = Math.abs(u - HUD.first - HUD.step * k); if (k >= 0 && k < 5 && e < 4) { q += h.q * (1 - e / 8); P.push({ ...h, k }); } } q -= Math.abs(cx - g0.cx) / (400 * g0.s); if (P.length >= 3 && (!best || q > best.q)) best = { q, cx, st, P }; };
@@ -123,7 +118,15 @@ export function readHud(img, banks, hint) {
   // 2. fit the exact geometry; fall back to a full sweep when the places do not line up
   let r = track(img, lo, g, bl), places = classify(r.g);
   const odd = p => p.flat().filter(z => z && z.state === 'h').length + (p.flat().filter(z => z && z.a).length < 3 ? 2 : 0);
-  if (!hint && odd(places) >= 2) { const w = sweep(img, lo, { s, st: g.st, cx: c0, y }, bl); if (w) { const q = track(img, lo, w, bl), p2 = classify(q.g), n = p => p.flat().filter(z => z && z.a && !z.a.part).length; if (n(p2) > n(places)) { r = q; places = p2; } } }
+  if (!hint && odd(places) >= 2) {
+    const w = sweep(img, lo, { s, st: g.st, cx: c0, y }, bl), n = p => p.flat().filter(z => z && z.a && !z.a.part).length;
+    if (w) {
+      let q = track(img, lo, w, bl), p2 = classify(q.g);
+      // a hole next to the score while players further out are alive: the whole row may be read one place off
+      if (p2.some(o => !o[0].a && o.some(z => z.a))) for (const d of [-1, 1]) { const q3 = track(img, lo, { ...w, cx: w.cx + d * HUD.step * s * w.st }, bl), p3 = classify(q3.g); if (n(p3) > n(p2)) { q = q3; p2 = p3; } }
+      if (n(p2) > n(places)) { r = q; places = p2; }
+    }
+  }
   g = r.g;
 
   /** Read all ten places: {state:'a' read | 'h' alive or covered | 'd' empty bar, a} */
@@ -134,8 +137,8 @@ export function readHud(img, banks, hint) {
         const x = X(g, m, k), w = 20 * g.s * g.st; if (x - w * .6 < 0 || x + w * .6 > img.width) { out[m].push({ state: 'o' }); continue; } // outside the picture
         const bare = bareBar(img, m, x, g.y, g.s, g.st, tints), hp = healthBar(img, g, m, x); if (bare > .97 && hp < 8) { out[m].push({ state: 'd', bare }); continue; }
         const a = slot(img, lo, m, x, g.y, sz * g.st, sz, [-1.5 * s, 0, 1.5 * s], [-1.5 * s, 0, 1.5 * s], bl); let got = null;
-        const decide = (bank, ox, oy, list) => { const p = patchBuf(bank.t); bh.fill(-1); for (const [dx, dy] of FINE) { samplePatch(img, x + ox + dx * s, g.y + oy + dy * s, sz * g.st, sz, bank.t, p); correlate(bank, m, p, bh, list); } return top2(bh); };
-        if (a.top >= .5) { const short = Array.from(bl, (v, i) => [v, i]).sort((p, q) => q[0] - p[0]).slice(0, 6).map(v => v[1]), t = decide(hi, a.ox, a.oy, short); if (t.score >= ACCEPT && t.margin >= MARGIN) got = { agent: t.k, score: t.score, margin: t.margin, sure: t.score >= SURE && t.margin >= SURE_MARGIN, slot: k }; }
+        const decide = (bank, ox, oy, list) => { const p = patchBuf(bank.t); bh.fill(.3); for (const [dx, dy] of FINE) { samplePatch(img, x + ox + dx * s, g.y + oy + dy * s, sz * g.st, sz, bank.t, p); correlate(bank, m, p, bh, list); } return top2(bh); };
+        if (a.top >= .5) { const short = Array.from(bl, (v, i) => [v, i]).filter(p => p[0] > .3).sort((p, q) => q[0] - p[0]).slice(0, 6).map(v => v[1]), t = decide(hi, a.ox, a.oy, short); if (t.score >= ACCEPT && t.margin >= MARGIN) got = { agent: t.k, score: t.score, margin: t.margin, sure: t.score >= SURE && t.margin >= SURE_MARGIN, slot: k }; }
         if (!got && banks.top && bare < .75) { const t = decide(banks.top, 0, 0); if (t.score >= .84 && t.margin >= .16) got = { agent: t.k, score: t.score, margin: t.margin, sure: false, part: true, slot: k }; }
         out[m].push(got ? { state: 'a', a: got, bare, hp } : { state: bare >= .78 && hp < (m ? 14 : 45) || bare >= .6 && hp < (m ? 9 : 25) ? 'd' : 'h', bare, hp });
       } }

@@ -74,7 +74,7 @@ function dedupe(b) { for (const t of b.teams) { const seen = new Map(); t.forEac
 /* ---------- scanning ---------- */
 let lock = null;
 async function awake(on) { try { if (on && !lock && 'wakeLock' in navigator) { lock = await navigator.wakeLock.request('screen'); lock.addEventListener('release', () => { lock = null; }); } else if (!on && lock) { await lock.release(); lock = null; } } catch {} }
-function begin(t) { stop(); S.ctl = new AbortController(); S.scan = new Scanner({ pool: S.pool, twitch, K: S.assets.icons.length, rates: S.assets.icons.map(i => RATES[i.name]), small: ls.get('ll.small', false), parallel: 7 * S.pool.w.length, known: Object.keys(book.known), me: me(), onUpdate: soon }); S.scan.onMatch = () => { if (navigator.vibrate) navigator.vibrate(60); }; if (t) S.scan.setTarget(t); S.scan.start(S.ctl.signal); }
+function begin(t) { stop(); S.ctl = new AbortController(); S.scan = new Scanner({ pool: S.pool, twitch, K: S.assets.icons.length, rates: S.assets.icons.map(i => RATES[i.name]), small: ls.get('ll.small', false), known: Object.keys(book.known), me: me(), onUpdate: soon }); S.scan.onMatch = () => { if (navigator.vibrate) navigator.vibrate(60); }; if (t) S.scan.setTarget(t); S.scan.start(S.ctl.signal); }
 function stop() { if (S.ctl) S.ctl.abort(); S.ctl = null; S.scan = null; awake(false); }
 function go() {
   if (!twitch.connected) return connect(go); if (known() < MIN_MATCHED) return; S.view = 'scan'; S.note = ''; const t = target();
@@ -155,7 +155,7 @@ function connect(then) {
   const step2 = async () => { err.hidden = true; box.replaceChildren(h('p', {}, 'Asking Twitch for a code…')); try { const b = await twitch.begin(); box.replaceChildren(h('p', {}, 'Approve this code on Twitch. LobbyLens asks for no permissions; it can only read public stream lists.'), h('p', { class: 'code' }, b.code), h('a', { class: 'btn main', href: b.url, target: '_blank', rel: 'noopener' }, 'Open Twitch'), h('p', { class: 'hint' }, 'Come back here afterwards; this page notices by itself. If the Twitch app opens instead of a web page, go to twitch.tv/activate in Safari and type the code.')); if (await b.wait(ctl.signal)) { d.close(); render(); then && then(); } } catch (e) { step1(); fail(e instanceof AuthError ? e.message : 'Could not reach Twitch. Check your connection.'); } };
   const d = sheet('Connect Twitch', box, () => ctl.abort()); twitch.clientId ? step2() : step1();
 }
-const VERSION = '1.6';
+const VERSION = '1.7';
 const me = () => upgrade(ls.get('ll.me', null)) || {}, mine = () => { const m = me(); return [m.region && REGIONS[m.region], m.rank].filter(Boolean).join(' · '); };
 /** Your region and rank. Both optional; clearing them brings back the plain order. */
 function about() {

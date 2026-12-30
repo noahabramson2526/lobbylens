@@ -3,7 +3,7 @@
 // 2. RANSAC looks for evenly spaced lines of portraits (columns on the loading screen, rows in the HUD), which
 //    tolerates tilt, perspective and layout changes between game versions;
 // 3. every slot on those lines, including ones the proposals missed, is re-sampled and classified at full resolution.
-import { correlate, top2 } from './agents.js';
+import { correlate, samplePatches, top2 } from './agents.js';
 import { fitPlane } from './mapphoto.js';
 
 /** Box-filter resize to w x h RGB. */
@@ -27,12 +27,19 @@ export function propose(im, bank, mirrors = 2, min = 0.68) {
   for (let y = 0; y < H; y++) { let a = 0, b = 0; for (let x = 0; x < W; x++) { const o = (y * W + x) * 3, l = (data[o] + data[o + 1] + data[o + 2]) / 3; a += l; b += l * l; const i = (y + 1) * (W + 1) + x + 1; I[i] = I[i - W - 1] + a; Q[i] = Q[i - W - 1] + b; } }
   const live = []; const A = t * t;
   for (let y = 0; y < ny; y++) for (let x = 0; x < nx; x++) { const a = y * (W + 1) + x, b = a + t, c = a + t * (W + 1), d = c + t, s = I[d] - I[b] - I[c] + I[a], q = Q[d] - Q[b] - Q[c] + Q[a]; if (q / A - (s / A) ** 2 > 90) live.push(y * nx + x); }
+  // sums per pixel, and the same for 2 x 2 blocks, which serve as a quick pre-check: a portrait never scores much lower there
+  const N = W * H, S = new Float32Array(N), Z = new Float32Array(N), D = new Float32Array(N * 3), S2 = new Float32Array(N), Z2 = new Float32Array(N), pre = bank.pre, cut = min - .16;
+  for (let i = 0, o = 0; i < N; i++, o += 3) { const r = data[o], g = data[o + 1], b = data[o + 2]; S[i] = r + g + b; Z[i] = r * r + g * g + b * b; }
+  for (let y = 0; y < H - 1; y++) for (let x = 0; x < W - 1; x++) { const i = y * W + x, o = i * 3, q = o + W * 3, r = (data[o] + data[o + 3] + data[q] + data[q + 3]) / 4, g = (data[o + 1] + data[o + 4] + data[q + 1] + data[q + 4]) / 4, b = (data[o + 2] + data[o + 5] + data[q + 2] + data[q + 5]) / 4; D[o] = r; D[o + 1] = g; D[o + 2] = b; S2[i] = r + g + b; Z2[i] = r * r + g * g + b * b; }
+  const cells = Array.from({ length: pre.n }, (_, i) => ((i / pre.u) | 0) * 2 * W + i % pre.u * 2);
   for (let m = 0; m < mirrors; m++) for (let k = 0; k < bank.K; k++) {
-    const { idx, w, f } = bank.sets[m][k], n = idx.length, off = new Int32Array(n);
-    for (let i = 0; i < n; i++) { const p = idx[i] / 3; off[i] = (((p / t) | 0) * W + p % t) * 3; }
+    const { idx, w, f } = bank.sets[m][k], n = idx.length, off = new Int32Array(n), d = pre.d[m], from = k * pre.n * 4;
+    for (let i = 0; i < n; i++) { const p = idx[i] / 3; off[i] = ((p / t) | 0) * W + p % t; }
     for (const g of live) {
-      const o = (((g / nx) | 0) * W + g % nx) * 3; let dot = 0, mu = 0, e = 0;
-      for (let i = 0, q = 0; i < n; i++, q += 3) { const j = o + off[i], a = w[i], r = data[j], gg = data[j + 1], b = data[j + 2]; dot += r * f[q] + gg * f[q + 1] + b * f[q + 2]; mu += a * (r + gg + b); e += a * (r * r + gg * gg + b * b); }
+      const o = ((g / nx) | 0) * W + g % nx; let dot = 0, mu = 0, e = 0;
+      for (let i = 0, q = from; i < cells.length; i++, q += 4) { const j = o + cells[i], a = d[q], c = j * 3; dot += D[c] * d[q + 1] + D[c + 1] * d[q + 2] + D[c + 2] * d[q + 3]; mu += a * S2[j]; e += a * Z2[j]; }
+      if (dot < 0 || dot * dot < cut * cut * (e - mu * mu)) continue; dot = mu = e = 0;
+      for (let i = 0, q = 0; i < n; i++, q += 3) { const j = o + off[i], a = w[i], c = j * 3; dot += data[c] * f[q] + data[c + 1] * f[q + 1] + data[c + 2] * f[q + 2]; mu += a * S[j]; e += a * Z[j]; }
       const v = e - mu * mu; if (v < 30 || dot < min * 5) continue; const s = dot / Math.sqrt(v); if (s > best[g]) { best[g] = s; who[g] = k * 2 + m; }
     }
   }
@@ -64,8 +71,9 @@ function sampleRot(img, cx, cy, size, ux, uy, t, out) {
 function look(img, bank, x, y, size, ux, uy, mirrors, wide, fast) {
   const p = new Float32Array(bank.t ** 2 * 3); let best = null; const off = fast ? [-.1, 0, .1] : wide ? [-.14, -.07, 0, .07, .14] : [-.06, 0, .06], zs = fast ? [.9, 1, 1.11] : wide ? [.88, .96, 1.05, 1.15] : [.95, 1.04];
   for (const m of mirrors) {
-    const s = new Float32Array(bank.K).fill(-1); let top = -1, at = null;
-    for (const z of zs) for (const dy of off) for (const dx of off) {
+    const s = new Float32Array(bank.K).fill(.4); let top = -1, at = { x, y, size }; // agents dropped by the pre-check score below this
+    if (ux === 1 && !uy) { for (const z of zs) { const d = off.map(o => o * size); samplePatches(img, x, y, size * z, size * z, bank.t, d, d, p, (_, dx, dy) => { const q = correlate(bank, m, p, s); if (q > top) { top = q; at = { x: x + dx, y: y + dy, size: size * z }; } }, 5); } } // upright: shifted copies share the work
+    else for (const z of zs) for (const dy of off) for (const dx of off) {
       const cx = x + (dx * ux - dy * uy) * size, cy = y + (dx * uy + dy * ux) * size; sampleRot(img, cx, cy, size * z, ux, uy, bank.t, p);
       const q = correlate(bank, m, p, s); if (q > top) { top = q; at = { x: cx, y: cy, size: size * z }; }
     }
