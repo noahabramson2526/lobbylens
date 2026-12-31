@@ -1,4 +1,4 @@
-# Test report, versions 1.1 to 1.9, 30 December 2026
+# Test report, versions 1.1 to 1.11, 30 December 2026
 
 "Real" means pictures taken from live Twitch streams that day. "Simulated" means generated or replayed data. "Tuned on" marks tests whose pictures also helped to set thresholds, so they show that nothing broke rather than how well new cases go.
 
@@ -120,13 +120,25 @@ After 5 minutes, wrong streamers on screen (average, worst search) and how often
 
 `npm test`: 66 rule tests and 27 scan tests, plus the fit tests, pass.
 
+## Added in 1.11: every search starts from zero
+
+"Find streamers" used to continue a search younger than 10 minutes, with everything seen before. Replayed in Chrome with 600 stand-in streams:
+
+| Situation | 1.10 | 1.11 |
+| --- | --- | --- |
+| Edit, then Find streamers | Stayed at 600 of 600 with the old results | 0, then everyone checked again |
+| The stream list fails while loading | Needed a manual new scan | Continues by itself |
+| Background workers ended in the middle of a search | Not tested | Continues by itself within a minute |
+| Match time unknown, a stream still shows the match before | Ruled out for good | Looked at again after about two and a half minutes |
+| Marked wrong, then Scan again | Came back as a result | Stays away for this match |
+
 ## Reported by the owner
 
 Version 1.1 works on a physical iPhone. Version 1.0 on a physical iPhone with a real Twitch sign-in found three streamers in the owner's match, all correct.
 
 ## Not tested
 
-- Version 1.9 on a physical iPhone or with a real Twitch sign-in. WebKit on Linux is the same engine family as Safari but not the same build
+- Versions 1.9 to 1.11 on a physical iPhone or with a real Twitch sign-in. WebKit on Linux is the same engine family as Safari but not the same build
 - Battery use
 
 ## Known limits

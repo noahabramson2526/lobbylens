@@ -16,9 +16,9 @@ const other = i => see([5, 6, 7, 8, 9], [15 + i % 5, 21, 22, 23, 24]);
 /** One scan. what(login, moment) gives the reading; o: {n, clock, old, busy, target} */
 async function scan(what, o = {}) {
   const N = o.n || 600, log = {}, most = { now: 0, max: 0 }, names = [...o.extra || [], ...Array.from({ length: N }, (_, i) => 'user_' + i)];
-  const twitch = { async streams(page) { for (let i = 0; i < names.length; i += 100) { page(names.slice(i, i + 100).map(u => ({ user_id: u, user_login: u, user_name: u, language: 'en', viewer_count: 5, title: '', tags: [] }))); await new Promise(r => setTimeout(r, 150)); } } };
-  const pool = { async run(job, { url }) { const login = /live_user_(.+)-\d+x/.exec(url)[1]; if (job !== 'hud') return null; const k = log[login] = log[login] || []; k.push(T); most.max = Math.max(most.max, ++most.now); const from = T, old = o.old && o.old(login, k.length), ms = old ? 60 : wait(); await new Promise(r => setTimeout(r, ms)); most.now--; if (o.busy && rnd() < o.busy) throw new Error('status 429'); if (o.gone && o.gone(login)) return { gone: true, bytes: 0 }; const lag = old ? 2e5 : 300; return { hud: what(login, T - lag, old), now: T + (o.clock || 0), age: lag + (o.clock || 0), took: T - from, bytes: 9000 }; } };
-  const s = new Scanner({ pool, twitch, K: 30, onUpdate() {} }), stop = new AbortController(), t0 = T; s.target = { teams: [L, R], map: null, t0: T - 30000, t0Sure: true, ...o.target }; s.start(stop.signal); await pass(3e5, () => s.firstPass);
+  const twitch = { async streams(page) { if (o.cut && o.cut-- > 0) { page([]); await new Promise(r => setTimeout(r, 300)); throw new TypeError('Load failed'); } for (let i = 0; i < names.length; i += 100) { page(names.slice(i, i + 100).map(u => ({ user_id: u, user_login: u, user_name: u, language: 'en', viewer_count: 5, title: '', tags: [] }))); await new Promise(r => setTimeout(r, 150)); } } };
+  const pool = { async run(job, { url }) { const login = /live_user_(.+)-\d+x/.exec(url)[1]; if (job !== 'hud') return null; if (o.hang && o.hang(login, (log[login] || []).length)) { (log[login] = log[login] || []).push(T); return new Promise(() => {}); } const k = log[login] = log[login] || []; k.push(T); most.max = Math.max(most.max, ++most.now); const from = T, old = o.old && o.old(login, k.length), ms = old ? 60 : wait(); await new Promise(r => setTimeout(r, ms)); most.now--; if (o.busy && rnd() < o.busy) throw new Error('status 429'); if (o.gone && o.gone(login)) return { gone: true, bytes: 0 }; const lag = old ? 2e5 : 300; return { hud: what(login, T - lag, old), now: T + (o.clock || 0), age: lag + (o.clock || 0), took: T - from, bytes: 9000 }; } };
+  const s = new Scanner({ pool, twitch, K: 30, onUpdate() {}, wrong: o.wrong }), stop = new AbortController(), t0 = T; s.target = { teams: [L, R], map: null, t0: T - 30000, t0Sure: true, ...o.target }; s.start(stop.signal); await pass(3e5, () => s.firstPass);
   return { s, log, most, t0, more: ms => pass(ms), end() { stop.abort(); Q = []; }, yes: () => s.matches().map(x => x.login).sort().join() };
 }
 { // speed and completeness
@@ -49,6 +49,16 @@ for (const clock of [0, 3e5, -6e4, 4e7]) { // old copies, also as the very first
 { // a loading screen: a stream with a delay may still show the match before, so the others are checked once more. Mid-game there is no need
   const a = await scan(() => other(1), { n: 40 }); await a.more(200000); ok(Object.values(a.log).every(k => k.length === 2), 'second look after about two and a half minutes'); a.end();
   const b = await scan(() => see([5, 6, 7, 8, 9], [15, 21, 22, 23, 24], { score: [2, 1] }), { n: 40, target: { score: [5, 3] } }); await b.more(200000); ok(Object.values(b.log).every(k => k.length === 1), 'none for a mid-game picture'); b.end();
+}
+{ // repairs itself: the list fails twice, some looks never come back
+  const r = await scan(u => u === 'me' ? see(L, R) : other(1), { n: 300, extra: ['me'], cut: 2, hang: (u, k) => !k && +u.slice(5) % 10 === 3 });
+  ok(r.s.listed && !r.s.error && r.yes() === 'me' && [...r.s.s.values()].every(x => x.n), 'list and lost looks are asked for again'); r.end();
+}
+{ // time unknown: the streamer still showed the match before when first looked at
+  const t1 = T; const r = await scan((u, t) => u === 'me' && t > t1 + 60000 ? see(L, R) : other(1), { n: 200, extra: ['me'], target: { t0: null } }); await r.more(200000); ok(r.yes() === 'me', 'found on the second look'); r.end();
+}
+{ // marked wrong for this match: stays away in a new scan of the same match
+  const r = await scan(() => see(L, R), { n: 3, wrong: u => u === 'user_1' }); ok(r.yes() === 'user_0,user_2', 'the marked one is left out: ' + r.yes()); r.end();
 }
 { // how many at once
   const f = new Flow(); for (let i = 0; i < 400; i++) f.note(1300); ok(f.limit === 112, 'grows while the wait stays the same'); const g = new Flow(); for (let i = 0; i < 40; i++) g.note(1300); const top = g.limit; for (let i = 0; i < 120; i++) g.note(6000); ok(g.limit < top, 'shrinks when the wait gets much longer');

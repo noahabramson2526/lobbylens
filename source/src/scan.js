@@ -4,6 +4,7 @@
 import { Track, Popularity, evaluate, MIN_ROUND, MIN_MATCHED, SHOW } from './match.js';
 import { addLook, sceneVerdict, solidMaps } from './scene.js';
 import { fit, firstLangs } from './fit.js';
+import { AuthError } from './twitch.js';
 
 const CDN = 'https://static-cdn.jtvnw.net/previews-ttv/live_user_';
 /** Unusual sizes make Twitch render a current frame instead of serving a preview cached for up to five minutes. */
@@ -39,10 +40,10 @@ export class Clock {
 }
 
 export class Scanner {
-  constructor({ pool, twitch, K, rates, onUpdate, small = false, known = [], me = null }) { Object.assign(this, { pool, twitch, onUpdate, small }); this.known = new Set(known); this.me = me; // known: ids of streamers you remember
+  constructor({ pool, twitch, K, rates, onUpdate, small = false, known = [], wrong = () => false, me = null }) { Object.assign(this, { pool, twitch, onUpdate, small, wrong }); this.known = new Set(known); this.me = me; // known: ids of streamers you remember
     this.pop = new Popularity(K, rates); this.s = new Map(); this.target = null; this.reset(); }
   reset() { this.s.clear(); this.done = 0; this.total = 0; this.listed = false; this.running = false; this.error = null; this.bytes = 0; this.frames = 0; this.gone = 0; this.stale = 0; this.t0 = 0; this.firstPass = 0; this.active = 0; this.fulls = 0; this.due = Infinity; this.flow = new Flow(); this.clock = new Clock(); }
-  get counts() { let live = 0, watch = 0; for (const x of this.s.values()) { if (!x.out) live++; if (!x.out && x.n && x.next < Infinity) watch++; } return { done: this.done, total: this.total, listed: this.listed, watch }; }
+  get counts() { let live = 0, watch = 0; for (const x of this.s.values()) { if (!x.out) live++; if (!x.out && x.n && x.next < Infinity && !(x.ev && x.ev.status === 'conflict')) watch++; } return { done: this.done, total: this.total, listed: this.listed, watch }; }
 
   start(signal) {
     this.signal = signal; this.running = true; this.t0 = Date.now(); this.pass = Math.floor(Date.now() / 1000) % SIZES;
@@ -50,11 +51,15 @@ export class Scanner {
     this.lister = setInterval(() => { if (!signal.aborted && this.listed && document.visibilityState === 'visible') this._list(true); }, 150000);
     signal.addEventListener('abort', () => { this.running = false; clearInterval(this.lister); clearTimeout(this.timer); this.onUpdate(); });
   }
-  async _list(again) {
-    try {
-      await this.twitch.streams(page => { for (const u of page) { if (this.s.has(u.user_id)) continue; this.s.set(u.user_id, { id: u.user_id, login: u.user_login, name: u.user_name, lang: u.language, viewers: u.viewer_count, title: u.title, tags: u.tags, tr: new Track(), n: 0, miss: 0, fail: 0, next: 0, ev: null, fit: fit({ lang: u.language, title: u.title, tags: u.tags }, this.me) }); this.total++; } this._pump(); this.onUpdate(); }, this.signal, { first: [...this.known], langs: firstLangs(this.me && this.me.region) });
+  /** Get the list of live streams. A failure (no signal, app left while loading) is repaired by itself; only a lost sign-in needs you. */
+  async _list(again, tries = 0) {
+    const signal = this.signal; try {
+      await this.twitch.streams(page => { for (const u of page) { if (this.s.has(u.user_id)) continue; this.s.set(u.user_id, { id: u.user_id, login: u.user_login, name: u.user_name, lang: u.language, viewers: u.viewer_count, title: u.title, tags: u.tags, tr: new Track(), n: 0, miss: 0, fail: 0, next: 0, ev: null, no: this.wrong(u.user_id), fit: fit({ lang: u.language, title: u.title, tags: u.tags }, this.me) }); this.total++; } this._pump(); this.onUpdate(); }, this.signal, { first: [...this.known], langs: firstLangs(this.me && this.me.region) });
       this.listed = true; this.error = null;
-    } catch (e) { if (!again) this.error = e; if (!again && !this.s.size) this.listed = true; }
+    } catch (e) {
+      if (signal.aborted) return;
+      if (!again) { if (tries > 1 || e instanceof AuthError) this.error = e; if (!(e instanceof AuthError)) setTimeout(() => { if (!signal.aborted) this._list(false, tries + 1); }, Math.min(15000, 1500 * (tries + 1))); }
+    }
     this.onUpdate();
   }
   /** Set or change the match to look for; everything already seen is re-evaluated at once. */
@@ -74,10 +79,11 @@ export class Scanner {
   }
   async _work(x) {
     this.active++; x.busy = true; x.asked = Date.now();
-    try { await this._look(x); } catch (e) { // a stream is only given up when its own picture keeps failing, not when the network does
+    let late; const lost = new Promise((_, no) => { late = setTimeout(() => { this.pool.repair && this.pool.repair(); no(new Error('no answer')); }, 45000); }), look = this._look(x); look.catch(() => {});
+    try { await Promise.race([look, lost]); } catch (e) { // a stream is only given up when its own picture keeps failing, not when the network does
       if (!e.picture) this.flow.note(null, x.asked); x.fail++; x.next = Date.now() + 1500 * Math.min(6, x.fail); if (x.fail > 3 && this.flow.healthy) { x.out = true; if (!x.n) { x.n = 1; this.done++; } }
     }
-    x.busy = false; this.active--; this._tick(); this._pump();
+    clearTimeout(late); x.busy = false; this.active--; this._tick(); this._pump();
   }
   _tick() { if (this.listed && !this.firstPass && this.total && this.done >= this.total) { this.firstPass = Date.now() - this.t0; this.onUpdate(); } }
   async _look(x) {
@@ -98,7 +104,7 @@ export class Scanner {
   /** You said this streamer is not in your match: stop looking at them until you undo it or start a new match. */
   dismiss(id, on) { const x = this.s.get(id); if (!x) return; x.no = on; if (on) x.next = Infinity; else { x.out = false; x.next = 0; if (x.n) this._judge(x, Date.now()); this._pump(); } this.onUpdate(); }
   /** The latest moment your match can have begun: with 5-3 on a mid-game picture, eight short rounds were already over. */
-  get began() { const t = this.target; return t && t.t0 ? t.t0 - (t.score ? (t.score[0] + t.score[1]) * MIN_ROUND * 1000 : 0) : 0; }
+  get began() { const t = this.target; if (t && !t.t0 && !t.score) return this.t0; /* time unknown: as if it began with the search */ return t && t.t0 ? t.t0 - (t.score ? (t.score[0] + t.score[1]) * MIN_ROUND * 1000 : 0) : 0; }
   _judge(x, now) {
     if (x.no) { x.next = Infinity; return; }
     if (!this.target) { x.next = x.tr.own.size + x.tr.foe.size >= 10 ? now + 60000 : now + 25000 * (1 + x.miss); return; }
