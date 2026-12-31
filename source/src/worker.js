@@ -37,13 +37,14 @@ async function stream(url, n) {
 }
 const join = (a, b) => { const o = new Uint8Array(a.length + b.length); o.set(a); o.set(b, a.length); return o; };
 
-/** Columns 11-89% cover the HUD even when a 4:3 image is stretched to 16:9. geo = geometry learned from an earlier look. */
-async function hud({ url, w, h, geo }) {
-  const t0 = Date.now(); let b = await head(url, FIRST), used = 0; if (!b) return { gone: true, bytes: 0 }; const now = Date.now(), took = now - t0, age = b.age;
+/** Columns 11-89% cover the HUD even when a 4:3 image is stretched to 16:9. geo = geometry learned from an earlier look.
+ *  whole: load all of the picture and hand it back too, so that the app can show exactly what was read. */
+async function hud({ url, w, h, geo, whole }) {
+  const t0 = Date.now(); let b = await head(url, whole ? 2e6 : FIRST), used = 0; if (!b) return { gone: true, bytes: 0 }; const now = Date.now(), took = now - t0, age = b.age;
   const rows = Math.ceil(h * .078), x0 = w * .11, x1 = w * .89; let im = decodeTop(b, rows, x0, x1);
-  if (im && !im.complete && b.length >= FIRST) { const more = await head(url, FIRST, FIRST).catch(() => null); if (more) { b = join(b, more); im = decodeTop(b, rows, x0, x1); } }
+  if (im && !im.complete && !whole && b.length >= FIRST) { const more = await head(url, FIRST, FIRST).catch(() => null); if (more) { b = join(b, more); im = decodeTop(b, rows, x0, x1); } }
   used = b.length; if (!im || im.height < 32) return { bad: true, now, age, took, bytes: used };
-  return { hud: readHud(im, banks, geo), now, age, took, bytes: used, full: !rangeOK };
+  return { hud: readHud(im, banks, geo), now, age, took, bytes: used, full: !rangeOK, pic: whole ? b.buffer : null };
 }
 async function minimap({ url, h, stretch }) {
   let b = await head(url, 98304); if (!b) return null; const rows = Math.ceil(h * .44), im = decodeTop(b, rows, 0, h * 16 / 9 * .25 * stretch);
@@ -73,4 +74,4 @@ const jobs = {
   splash({ teams }) { const r = readSplash(photo, teams); return r && { map: r.map, score: r.score, margin: r.margin, sure: r.sure }; },
   drop() { photo = original = null; return true; }
 };
-self.onmessage = async e => { const { id, job, arg } = e.data; try { self.postMessage({ id, ok: await jobs[job](arg) }); } catch (x) { self.postMessage({ id, err: String(x && x.message || x) }); } };
+self.onmessage = async e => { const { id, job, arg } = e.data; try { const ok = await jobs[job](arg); self.postMessage({ id, ok }, ok && ok.pic ? [ok.pic] : []); } catch (x) { self.postMessage({ id, err: String(x && x.message || x) }); } };

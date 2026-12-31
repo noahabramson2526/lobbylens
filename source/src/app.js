@@ -1,7 +1,7 @@
 import { Pool } from './pool.js';
 import { loadAssets } from './assets.js';
 import { twitch, AuthError } from './twitch.js';
-import { Scanner, frameUrl, RATES } from './scan.js';
+import { Scanner, RATES } from './scan.js';
 import { readPhoto, grade } from './photo.js';
 import { label, missing, teamOnly } from './match.js';
 import { exifTime } from './exif.js';
@@ -31,9 +31,9 @@ function board() {
     h('div', { class: 'team foe' }, h('h2', {}, 'Enemy team'), [0, 1, 2, 3, 4].map(r => tile(1, r))));
 }
 function changed() { S.board.touched = true; stop(); keep(); render(); } // other agents: the old results no longer count
-const target = () => ({ teams: S.board.teams.map(t => t.map(s => s ? s.agent : null)), sure: S.board.teams.map(t => t.map(s => !!s && s.state === 'sure')), map: S.board.map, mapSure: S.board.mapSure, t0: S.board.t0, t0Sure: S.board.t0Sure, score: S.board.score });
-function keep() { ls.set('ll.last', { t: Date.now(), names: S.board.teams.map(t => t.map(s => s && [name(s.agent), s.state])), map: S.board.map, mapSure: S.board.mapSure, t0: S.board.t0, t0Sure: S.board.t0Sure, score: S.board.score, id: S.board.id }); }
-function restore() { const l = ls.get('ll.last'); if (!l || Date.now() - l.t > 36e5) return; const ix = Object.fromEntries(S.assets.icons.map((x, i) => [x.name, i])); S.board = { ...blank(), teams: l.names.map(t => t.map(s => s && ix[s[0]] !== undefined ? { agent: ix[s[0]], state: s[1] } : null)), map: l.map, mapSure: l.mapSure, t0: l.t0, t0Sure: l.t0Sure, score: l.score, ...(l.id ? { id: l.id } : {}) }; }
+const target = () => ({ teams: S.board.teams.map(t => t.map(s => s ? s.agent : null)), sure: S.board.teams.map(t => t.map(s => !!s && s.state === 'sure')), map: S.board.map, mapSure: S.board.mapSure, t0: S.board.t0, t0Sure: S.board.t0Sure, score: S.board.score, mid: S.board.kind === 'hud' });
+function keep() { ls.set('ll.last', { t: Date.now(), names: S.board.teams.map(t => t.map(s => s && [name(s.agent), s.state])), map: S.board.map, mapSure: S.board.mapSure, t0: S.board.t0, t0Sure: S.board.t0Sure, score: S.board.score, kind: S.board.kind, id: S.board.id }); }
+function restore() { const l = ls.get('ll.last'); if (!l || Date.now() - l.t > 36e5) return; const ix = Object.fromEntries(S.assets.icons.map((x, i) => [x.name, i])); S.board = { ...blank(), teams: l.names.map(t => t.map(s => s && ix[s[0]] !== undefined ? { agent: ix[s[0]], state: s[1] } : null)), map: l.map, mapSure: l.mapSure, t0: l.t0, t0Sure: l.t0Sure, score: l.score, kind: l.kind, ...(l.id ? { id: l.id } : {}) }; }
 
 /** Empty the board: agents, map, score and time all belong to one match. `S.old` lets a wrong tap be undone until the board changes again. */
 function reset() { stop(); const was = S.board, note = S.note; S.board = blank(); S.old = { was, note, on: S.board }; S.note = ''; keep(); render(); }
@@ -57,12 +57,12 @@ function pickMap() { const d = sheet('Map', h('div', { class: 'list' }, [...S.as
 async function onPhoto(file) {
   if (!file || S.busy) return; stop(); S.view = 'edit'; S.note = ''; S.busy = 'Reading your photo…'; S.board = blank(); render();
   try {
-    const buf = new Uint8Array(await file.slice(0, 262144).arrayBuffer()), now = Date.now(), shot = exifTime(buf) || file.lastModified || now, age = now - shot, fresh = age > -6e4 && age < 54e5;
+    const buf = new Uint8Array(await file.slice(0, 262144).arrayBuffer()), now = Date.now(), exact = exifTime(buf), shot = exact || file.lastModified || now, age = now - shot, fresh = age > -6e4 && age < 54e5;
     if (S.photoUrl) URL.revokeObjectURL(S.photoUrl); S.photoUrl = URL.createObjectURL(file);
     const img = new Image(); img.src = S.photoUrl; await img.decode(); const k = Math.min(1, 1600 / Math.max(img.naturalWidth, img.naturalHeight * .75)), W = Math.round(img.naturalWidth * k), H = Math.round(img.naturalHeight * k);
     const c = h('canvas', { width: W, height: H }), g = c.getContext('2d', { willReadFrequently: true }); g.imageSmoothingQuality = 'high'; g.drawImage(img, 0, 0, W, H); const px = g.getImageData(0, 0, W, H).data; c.width = c.height = 0;
     await S.pool.all('photo', { data: px, width: W, height: H });
-    const b = blank(); b.from = 'photo'; if (fresh) { b.t0 = Math.min(now, shot); b.t0Sure = !!exifTime(buf) || age < 12e4; }
+    const b = blank(); b.from = 'photo'; if (fresh) { b.t0 = Math.min(now, shot); b.t0Sure = !!exact; }
     const strip = await S.pool.run('strip', {});
     if (strip && strip.left.length + strip.right.length >= 4) { // a mid-game screenshot
       b.teams = [strip.left, strip.right].map(s => [0, 1, 2, 3, 4].map(i => s[i] ? { agent: s[i].agent, state: s[i].sure ? 'sure' : 'check' } : null)); b.score = strip.score; b.kind = 'hud'; if (strip.map) { b.map = strip.map.map; b.mapSure = strip.map.sure; } b.gaps = strip.hidden[0] + strip.hidden[1] ? strip.clean ? ' (the others are covered in the picture)' : ' (the others are dead or covered)' : ' (dead players are not shown)';
@@ -71,7 +71,7 @@ async function onPhoto(file) {
       if (r) { b.kind = r.kind; b.teams = r.teams.map(t => t.map(s => { const q = grade(s); return q === 'none' ? null : { agent: s.agent, state: q === 'sure' && (r.locked || r.kind === 'hud' || s.score > .86) ? 'sure' : 'check' }; })); dedupe(b); { const m = r.map; if (m && m.score > .3) { b.map = m.map; b.mapSure = m.sure; } } }
     }
     S.pool.all('drop', {}); const got = b.teams.flat().filter(Boolean).length; S.board = b;
-    S.note = !got ? 'I couldn’t find any agent portraits. Retake the photo straight on, with the whole screen in frame, or add the agents by hand.' : got < 10 ? `Found ${got} of 10 agents${b.gaps || (b.kind === 'hud' ? ' (dead players are not shown)' : '')}. Add any you know; six is enough to search, eight or more avoids most lookalikes.` : b.teams.flat().some(s => s.state === 'check') ? 'Check the players marked in yellow.' : '';
+    S.note = !got ? 'I couldn’t find any agent portraits. Retake the photo straight on, with the whole screen in frame, or add the agents by hand.' : got < 10 ? `Found ${got} of 10 agents${b.gaps || (b.kind === 'hud' ? ' (dead players are not shown)' : '')}. Add any you know.` : '';
     if (got && !fresh && b.kind !== 'hud') S.note += ' This photo looks old, so match time is ignored. Set it below if you know it.';
   } catch (e) { console.error(e); S.note = 'That image could not be opened. Try a JPEG, PNG or HEIC photo.'; }
   S.busy = ''; keep(); render();
@@ -82,7 +82,7 @@ function dedupe(b) { for (const t of b.teams) { const seen = new Map(); t.forEac
 /* ---------- scanning ---------- */
 let lock = null;
 async function awake(on) { try { if (on && !lock && 'wakeLock' in navigator) { lock = await navigator.wakeLock.request('screen'); lock.addEventListener('release', () => { lock = null; }); } else if (!on && lock) { await lock.release(); lock = null; } } catch {} }
-function begin(t) { stop(); S.weak = false; S.ctl = new AbortController(); S.scan = new Scanner({ pool: S.pool, twitch, K: S.assets.icons.length, rates: S.assets.icons.map(i => RATES[i.name]), small: ls.get('ll.small', false), known: Object.keys(book.known), wrong: id => book.mark(S.board.id, id) === false, me: me(), onUpdate: soon }); S.scan.onMatch = () => { if (navigator.vibrate) navigator.vibrate(60); }; if (t) S.scan.setTarget(t); S.scan.start(S.ctl.signal); }
+function begin(t) { stop(); S.weak = false; for (const c of cards.values()) if (c.url) URL.revokeObjectURL(c.url); cards.clear(); S.ctl = new AbortController(); S.scan = new Scanner({ pool: S.pool, twitch, K: S.assets.icons.length, rates: S.assets.icons.map(i => RATES[i.name]), small: ls.get('ll.small', false), known: Object.keys(book.known), wrong: id => book.mark(S.board.id, id) === false, me: me(), onUpdate: soon }); S.scan.onMatch = () => { if (navigator.vibrate) navigator.vibrate(60); }; if (t) S.scan.setTarget(t); S.scan.start(S.ctl.signal); }
 function stop() { if (S.ctl) S.ctl.abort(); S.ctl = null; S.scan = null; awake(false); }
 /** loose: search although only one whole team is known */
 function go(loose) {
@@ -96,22 +96,31 @@ let queued = false; function soon() { if (queued) return; queued = true; setTime
 const LANG = (() => { try { return new Intl.DisplayNames(['en'], { type: 'language' }); } catch { return null; } })(), lang = c => { try { return c === 'other' ? 'Other language' : LANG ? LANG.of(c) : c; } catch { return c; } };
 const ago = t => { const s = Math.max(0, Math.round((Date.now() - t) / 1000)); return s < 60 ? `${s} s ago` : `${Math.round(s / 60)} min ago`; };
 const cards = new Map();
+/** Show the very picture that was read, never another one. It is decoded first, so that a fresh one replaces the last without a flash. */
+function picture(c, pic) {
+  const old = c.url, url = pic ? URL.createObjectURL(new Blob([pic.data], { type: 'image/jpeg' })) : ''; c.pic = pic; c.url = url;
+  const swap = () => { if (c.url === url) { if (url) c.img.src = url; else c.img.removeAttribute('src'); } if (old) URL.revokeObjectURL(old); };
+  if (!url || !old) return swap(); const im = new Image(); im.src = url; im.decode().then(swap, swap);
+}
 function card(x) {
-  let c = cards.get(x.id); if (!c) { const img = h('img', { alt: '', width: 640, height: 360, decoding: 'async' }); c = { shot: 0, img, age: h('span', { class: 'age' }), root: h('article', { class: 'card' }) }; cards.set(x.id, c); }
-  const e = x.ev, T = S.scan.target, url = 'https://www.twitch.tv/' + encodeURIComponent(x.login); if (x.at - c.shot > 20000 || !c.shot) { c.shot = x.at; const v = (Math.floor(x.at / 1000) % 60) * 2; c.img.src = frameUrl(x.login, 640 + v, 360 + v); }
+  let c = cards.get(x.id); if (!c) { const img = h('img', { alt: '', width: 640, height: 360, decoding: 'async' }); c = { pic: null, url: '', img, age: h('span', { class: 'age' }), root: h('article', { class: 'card' }) }; cards.set(x.id, c); }
+  const e = x.ev, T = S.scan.target, url = 'https://www.twitch.tv/' + encodeURIComponent(x.login); if (c.pic !== x.pic) picture(c, x.pic);
   const lit = [new Set(e.swapped ? e.hits[1] : e.hits[0]), new Set(e.swapped ? e.hits[0] : e.hits[1])], row = k => h('div', { class: 'ev ' + (k ? 'foe' : 'own') }, T.teams[k].map(a => a == null ? h('span', { class: 'q' }, '?') : portrait(a, k === 1, lit[k].has(a) ? '' : 'dim')));
   const open = e.status === 'open' && !e.last, pct = Math.min(99, Math.round(e.p * 100)), f = e.full, v = e.view, cov = f ? 10 - f.n : 0, dead = v ? v.dead[0] + v.dead[1] : 0, plural = (n, w) => `${n} ${w}${n === 1 ? '' : 's'}`;
   // one whole team, the other hidden: say what is missing and that the app keeps looking
   const far = e.one == null ? 0 : e.swapped ? e.one : 1 - e.one, off = v ? [v.hidden[far] && `${v.hidden[far]} covered`, v.dead[far] && `${v.dead[far]} dead`].filter(Boolean).join(', ') : '';
+  const yellow = [0, 1].flatMap(k => T.teams[k].filter((a, i) => a != null && !T.sure[k][i] && !lit[k].has(a)));
   const facts = [
-    e.one != null ? `All 5 of ${e.one ? 'the enemy team' : 'your team'} match${e.matched > 5 ? `, plus ${e.matched - 5} of ${e.one ? 'your team' : 'the enemy team'}` : ''}` : open ? f ? `${plural(e.matched, 'agent')} seen so far, none conflict` : `${plural(e.matched, 'agent')} seen so far, none conflict. Somebody was dead at every look` : !f || e.all && f.n < 10 ? 'All 10 agents match, seen over several looks' : `${e.fullHit} of ${f.n} visible agents match${cov ? `, ${plural(cov, 'player')} covered on stream` : ', nobody dead'}${e.soft.length ? ` (${e.soft.length} unclear)` : ''}`,
+    e.one != null ? `All 5 of ${e.one ? 'the enemy team' : 'your team'} match${e.matched > 5 ? `, plus ${e.matched - 5} of ${e.one ? 'your team' : 'the enemy team'}` : ''}` : open ? f ? `${plural(e.matched, 'agent')} seen so far, none conflict` : `${plural(e.matched, 'agent')} seen so far, none conflict. Somebody was dead at every look` : !f || e.all && f.n < 10 ? 'All 10 agents match, seen over several looks' : `${e.fullHit} of ${f.n} visible agents match${cov ? `, ${plural(cov, 'player')} covered on stream` : ', nobody dead'}${e.soft.length > e.odd.length ? ` (${e.soft.length - e.odd.length} unclear)` : ''}`,
+    e.odd.length ? `The stream shows ${e.odd.map(name).join(' and ')}, which is not on your board. Check ${yellow.length === 1 ? `${name(yellow[0])}, marked` : 'the players marked'} in yellow` : null,
     e.one != null ? `${e.matched > 5 ? 'The rest of' : 'Nobody on'} ${e.one ? 'your team' : 'the enemy team'} could${e.matched > 5 ? ' not' : ''} be seen${off ? ` (${off})` : ''}. Weak evidence: popular teams repeat` : open && dead ? `Last look: ${plural(dead, 'player')} dead` : null,
     e.map ? `${e.mapFit === false ? 'Map does not fit: ' : e.mapFit ? 'Map matches: ' : 'Map on stream: '}${e.map.name}${e.map.by === 'scene' ? ' (from the scenery)' : ''}` : 'Map not recognised yet',
+    x.miss > 1 ? `No game on screen at the last ${x.miss} looks` : null,
     ...x.fit.why.map(([, t]) => t),
     e.score ? `Stream score ${(e.swapped ? [e.score[1], e.score[0]] : e.score).join('–')}${e.scoreFit === true ? ', fits the match time' : e.scoreFit === false ? ', does not fit the match time' : ''}` : null];
   const my = book.mark(S.board.id, x.id), kept = book.has(x.id), was = book.before(x.id, S.board.id);
   if (was.n) facts.unshift(`In your match ${was.n === 1 ? 'once' : `${was.n} times`} before, last on ${new Date(was.t).toLocaleDateString(undefined, { day: 'numeric', month: 'short' })}`);
-  c.age.textContent = 'Checked ' + ago(x.at); const sig = JSON.stringify([facts, my, kept, open, pct, e.swapped, e.matched, lit.map(s => [...s]), T.teams, x.name]); if (c.sig === sig) return c.root; c.sig = sig; // only rebuild when something changed, so a tap is never lost
+  c.age.textContent = x.pic ? 'Checked ' + ago(x.pic.at) : 'Loading the picture…'; const sig = JSON.stringify([facts, my, kept, open, pct, e.swapped, e.matched, lit.map(s => [...s]), T.teams, x.name]); if (c.sig === sig) return c.root; c.sig = sig; // only rebuild when something changed, so a tap is never lost
   const ans = (ok, t) => h('button', { type: 'button', class: my === ok ? 'on' : '', 'aria-pressed': String(my === ok), onclick: () => answer(x, my === ok ? null : ok) }, t);
   c.root.className = 'card ' + (my ? 'very-likely' : open ? 'open' : label(e.p).toLowerCase().replace(' ', '-')); c.root.replaceChildren(
     h('a', { class: 'shot', href: url, target: '_blank', rel: 'noopener', 'aria-label': `Watch ${x.name} on Twitch` }, c.img, c.age),
@@ -128,11 +137,13 @@ function live() {
   $('#sub').textContent = !s.running ? 'Stopped.' : !c.total ? (s.error ? '' : 'Getting the list of live streams from Twitch…') : !c.listed ? 'Still loading the list…' : c.done < c.total ? '' : c.watch ? `Everyone checked. Re-checking ${c.watch.toLocaleString()} that could still match.` : 'Everyone checked.';
   const err = $('#err'); err.hidden = !s.error; if (s.error) err.replaceChildren(h('p', {}, s.error.message || 'Something went wrong.'), h('button', { type: 'button', class: 'btn', onclick: () => s.error instanceof AuthError ? connect(go) : go() }, s.error instanceof AuthError ? 'Connect Twitch' : 'Try again'));
   const yes = x => book.mark(S.board.id, x.id) === true, others = s.rest(), low = s.maybe(), mine = [...s.open(), ...low, ...others].filter(x => yes(x) && !m.includes(x)), rest = l => l.filter(x => !yes(x)), good = [...m.filter(x => x.ev.p >= .6 || yes(x)), ...mine], maybe = m.filter(x => !(x.ev.p >= .6 || yes(x))), wait = rest(s.open()).filter(x => !m.includes(x)).slice(0, 6), unlikely = rest(low), weak = rest(others), sec = (t, l, note) => l.length ? [h('h2', {}, t), note ? h('p', { class: 'hint' }, note) : null, ...l.map(card)] : [];
+  const n = known(), tips = [n < 8 && 'more agents', !S.board.t0 && 'the match time'].filter(Boolean), more = tips.length ? ` To narrow it down, tap Edit and add ${tips.join(' and ')}.` : '';
   const no = [...s.s.values()].filter(x => x.no && x.n), all = [...sec(good.length === 1 ? 'Likely in your match' : `Likely in your match (${good.length})`, good), ...sec('Possible', maybe, 'Every visible agent matches, but these are popular picks, so another match could look the same. The map, the score or a newly visible player settles it.'), ...sec('Still checking', wait, 'Nothing conflicts so far, but not everyone was alive when we looked. The next round start decides.'),
-    ...sec('Not sure, but not ruled out', unlikely, 'Nobody likely was found, so these are the best of the rest. Nothing speaks against them, but there is too little to be sure.'),
+    ...sec('Unlikely, but not ruled out', unlikely, 'Nobody better was found. No agent rules them out, but most of these turn out to be other matches.' + more),
     !good.length && !maybe.length && !wait.length && !unlikely.length && c.total && c.done >= c.total && c.listed ? h('p', { class: 'none' }, 'Nobody streaming your match so far. Most matches have no streamer in them. Keep this open and it will keep checking.') : null,
-    weak.length ? h('p', { class: 'gone' }, h('span', {}, `${weak.length} weaker ${weak.length === 1 ? 'candidate' : 'candidates'} hidden`), h('button', { type: 'button', class: 'plain', 'aria-expanded': String(!!S.weak), onclick: () => { S.weak = !S.weak; live(); } }, S.weak ? 'Hide' : 'Show')) : null, ...(S.weak ? weak.slice(0, 20).map(card) : []),
+    weak.length ? h('p', { class: 'gone' }, h('span', {}, `${weak.length} weaker ${weak.length === 1 ? 'candidate' : 'candidates'}, most likely other matches`), h('button', { type: 'button', class: 'plain', 'aria-expanded': String(!!S.weak), onclick: () => { S.weak = !S.weak; live(); } }, S.weak ? 'Hide' : 'Show')) : null, ...(S.weak ? weak.slice(0, 20).map(card) : []),
     ...no.map(x => h('p', { class: 'gone', 'data-id': x.id }, h('span', {}, `${x.name}: marked wrong`), h('button', { type: 'button', class: 'plain', onclick: () => answer(x, null) }, 'Undo')))].filter(Boolean);
+  s.widen([...(S.weak ? weak.slice(0, 20) : []), ...mine]);
   if (all.length !== box.children.length || all.some((e, i) => { const o = box.children[i]; return e !== o && (e.tagName === 'ARTICLE' || o.tagName === 'ARTICLE' || e.textContent !== o.textContent || e.dataset.id !== o.dataset.id); })) box.replaceChildren(...all); // leave the page alone when nothing moved
 }
 function scanView() {
@@ -144,15 +155,20 @@ function scanView() {
 /* ---------- time ---------- */
 function timeRow() {
   const b = S.board, now = () => b.t0 ? Math.max(0, Math.round((Date.now() - b.t0) / 6e4)) : null;
-  const set = v => { b.t0 = v == null ? null : Date.now() - v * 6e4; b.t0Sure = v != null; b.touched = true; ign.checked = v == null; keep(); }; // changed in place: redrawing the page here would swallow the next tap
+  const set = v => { b.t0 = v == null ? null : Date.now() - v * 6e4; b.t0Sure = v != null && 'typed'; b.touched = true; ign.checked = v == null; keep(); }; // changed in place: redrawing the page here would swallow the next tap
   const num = h('input', { id: 'mins', type: 'text', inputmode: 'numeric', pattern: '[0-9]*', maxlength: 3, autocomplete: 'off', placeholder: '–', value: now() ?? '', onfocus: () => num.select(), onkeydown: e => { if (e.key === 'Enter') num.blur(); },
     oninput: () => { const v = num.value.replace(/\D/g, ''); if (v !== num.value) num.value = v; set(v === '' ? null : Math.min(120, +v)); }, onblur: () => { num.value = now() ?? ''; } });
   const ign = h('input', { type: 'checkbox', id: 'ign', checked: b.t0 == null, onchange: () => { set(ign.checked ? null : 0); num.value = now() ?? ''; } });
   return h('div', { class: 'time' }, h('label', { for: 'mins' }, h('strong', {}, b.kind === 'hud' ? 'Photo taken' : 'Match loaded'), h('span', {}, 'Minutes ago')), h('div', { class: 'step' }, num, h('label', { class: 'ign' }, ign, 'Ignore')));
 }
+/** What would make the result clearer right now. */
+function tip(n) {
+  if (S.board.teams.flat().some(s => s && s.state === 'check')) return 'Check the players marked in yellow: tap one to confirm or change it. While one is wrong, the right streamer ranks lower.';
+  return n >= 6 && n < 8 ? 'Six agents are enough to search, but many matches share them. Eight or more give a clear answer.' : '';
+}
 function editView() {
   const n = known(), need = missing(target().teams), input = h('input', { type: 'file', accept: 'image/*', id: 'file', onchange: e => { onPhoto(e.target.files[0]); e.target.value = ''; } });
-  return [h('section', { class: 'shoot' }, h('label', { class: 'btn main' + (S.busy ? ' off' : ''), for: 'file' }, S.busy || (n ? 'Use another photo' : 'Photograph loading screen')), input, S.busy ? h('div', { class: 'track' }, h('i', { class: 'run' })) : null, h('p', { class: 'hint' }, S.note || (n ? '' : 'Take a photo or pick a screenshot of the screen that shows both teams. Or tap the players below to add them by hand.'))),
+  return [h('section', { class: 'shoot' }, h('label', { class: 'btn main' + (S.busy ? ' off' : ''), for: 'file' }, S.busy || (n ? 'Use another photo' : 'Photograph loading screen')), input, S.busy ? h('div', { class: 'track' }, h('i', { class: 'run' })) : null, h('p', { class: 'hint' }, [S.note, n ? !S.busy && tip(n) : S.note ? '' : 'Take a photo or pick a screenshot of the screen that shows both teams. Or tap the players below to add them by hand.'].filter(Boolean).join(' '))),
     board(), resetRow(), n ? timeRow() : null, h('div', { class: 'time' }, h('div', {}, h('strong', {}, 'About you'), h('span', {}, mine() || 'Not set. Add it to find people faster')), h('div', { class: 'step' }, h('button', { type: 'button', onclick: about }, mine() ? 'Change' : 'Set'))), h('div', { class: 'foot stick' }, h('button', { type: 'button', class: 'btn main', disabled: need > 0 || !!S.busy, onclick: go }, need ? `Add ${need} more agent${need > 1 ? 's' : ''}` : 'Find streamers'), teamOnly(target().teams) && !S.busy ? h('button', { type: 'button', class: 'plain', onclick: () => go(true) }, 'Search with this team only (less certain)') : null, S.scan && !S.busy ? h('button', { type: 'button', class: 'plain', onclick: () => { S.view = 'scan'; S.scan.setTarget(target()); render(); live(); scrollTo(0, 0); } }, 'Back to results') : null), twitch.connected ? null : h('button', { type: 'button', class: 'plain', onclick: () => connect() }, 'Connect Twitch (one time)')];
 }
 function render() { const y = scrollY; $('#app').replaceChildren(...(S.view === 'scan' ? scanView() : editView()).filter(Boolean)); if (S.view === 'scan') live(); scrollTo(0, y); }
@@ -169,7 +185,7 @@ function connect(then) {
   const step2 = async () => { err.hidden = true; box.replaceChildren(h('p', {}, 'Asking Twitch for a code…')); try { const b = await twitch.begin(); box.replaceChildren(h('p', {}, 'Approve this code on Twitch. LobbyLens asks for no permissions; it can only read public stream lists.'), h('p', { class: 'code' }, b.code), h('a', { class: 'btn main', href: b.url, target: '_blank', rel: 'noopener' }, 'Open Twitch'), h('p', { class: 'hint' }, 'Come back here afterwards; this page notices by itself. If the Twitch app opens instead of a web page, go to twitch.tv/activate in Safari and type the code.')); if (await b.wait(ctl.signal)) { d.close(); render(); then && then(); } } catch (e) { step1(); fail(e instanceof AuthError ? e.message : 'Could not reach Twitch. Check your connection.'); } };
   const d = sheet('Connect Twitch', box, () => ctl.abort()); twitch.clientId ? step2() : step1();
 }
-const VERSION = '1.11';
+const VERSION = '1.12';
 const me = () => upgrade(ls.get('ll.me', null)) || {}, mine = () => { const m = me(); return [m.region && REGIONS[m.region], m.rank].filter(Boolean).join(' · '); };
 /** Your region and rank. Both optional; clearing them brings back the plain order. */
 function about() {

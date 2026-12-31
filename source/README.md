@@ -20,7 +20,7 @@ Any static HTTPS host works the same way.
 | Read the photo | `photo.js`, `agents.js` | Finds portraits by masked normalised correlation with the official icons, then locks all ten slots to one perspective plane |
 | Read the map from the photo | `mapphoto.js` | Compares the background artwork with each map's official splash |
 | List streams | `twitch.js` | Official Twitch API, device code sign-in, every page of the VALORANT category |
-| Read each stream | `scan.js`, `worker.js`, `jpeg.js`, `hud.js`, `digits.js` | Requests an unusual preview size so Twitch returns a current frame, downloads about the first 12 KB, decodes only the top strip, reads the score and all ten places: agent visible, player dead, or covered by an overlay. Pictures older than 45 s are cached copies and are asked for again |
+| Read each stream | `scan.js`, `worker.js`, `jpeg.js`, `hud.js`, `digits.js` | Requests an unusual preview size so Twitch returns a current frame, downloads about the first 12 KB, decodes only the top strip, reads the score and all ten places: agent visible, player dead, or covered by an overlay. Pictures older than 45 s are cached copies and are asked for again. Whoever looks like a result is looked at again at once with the whole picture, and the app shows exactly that picture |
 | Find the map on stream | `scene.js`, `minimap.js` | Colour and edge statistics of the scenery, added up over several looks, plus the minimap outline when it is visible. For candidates only |
 | Decide | `match.js` | See the rules below |
 
@@ -28,12 +28,13 @@ Any static HTTPS host works the same way.
 
 - **No**: a clearly read agent is not on your board. One is enough, in any phase of the round, even if only two players are alive. Nothing else rules a stream out.
 - **Yes**: at a moment when nobody is dead, every visible agent is on your board. Players covered by an overlay are left out of the count, so 7 of 7 visible is a yes. At least six agents must agree.
-- **Shown only from 20%**: agents, map, score and match time give a percentage. Results and "Still checking" need at least 20%, or they stay hidden while the app keeps watching them.
-- **Lower cutoff when nobody is likely**: once everybody was checked and no result has 60%, up to five of the best remaining streams are shown under "Not sure, but not ruled out". Never one that an agent, the map or the score speaks against. The rest that no agent contradicts is behind a "Show" button.
+- **Shown only from 20%**: agents, map, score and match time give a percentage. Results and "Still checking" need at least 20%, or they stay hidden while the app keeps watching them. A card also needs a second look, with the whole picture, that agrees with the first.
+- **Lower cutoff when nobody is likely**: once everybody was checked and nobody has 20%, the best of the rest are shown under "Unlikely, but not ruled out", after at least three looks: the best three from 5%, or all from 2% if at most three are left. All others that no agent contradicts stay behind a "Show" button, because nearly all of them are other matches with the same popular agents.
+- **Yellow agents**: another agent in the place of a yellow (doubtful) one does not rule a stream out, but it divides the odds by about seven, because nine in ten yellow agents are right. The card says which one to check.
 - **One whole team is a last resort**: all five of one side read in one look, while the other side stays completely covered (not dead) at three looks over a minute. It only shows after everybody was checked and if nothing better was found.
 - **Still checking**: everything fits so far, but somebody was dead at every look. The next round start decides. Looks with dead players can add up to a yes only once all ten agents have been seen, or when the same places stay empty for four rounds or more, which means something covers them.
-- Score, match time and map only change the percentage.
-- A search needs six agents. With eight or more there are far fewer lookalikes. If only one whole team is known, a second button allows a less certain search.
+- Score, match time and map only change the percentage. For the score the app works out how often your match would show it at that moment (a round takes 90 s, give or take 29) and how common it is among all live matches. So with a screenshot, where score and time are known, a different score counts heavily against a stream and the same score counts as much as three or four agents.
+- A search needs six agents. With eight or more, or with the match time set, there are far fewer lookalikes. If only one whole team is known, a second button allows a less certain search.
 
 ### Speed
 

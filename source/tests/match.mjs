@@ -71,6 +71,21 @@ r=run([[ALL,60]],TD);ok(r.status=='match'&&r.matched==9,'wrong doubtful board ag
 r=run([[ALL,60]],{...TD,sure:[[true,true,true,true,true],[true,true,true,true,true]]});ok(r.status=='conflict','wrong confirmed board agent rejects');
 r=run([[ob([0,8,2,3,4],R,[0,0]),60]],TD);ok(r.status=='conflict','one doubtful place excuses only one agent');
 r=run([[ob(R,L,[0,0]),60]],TD);ok(r.status=='match'&&r.swapped,'doubtful place with reversed teams');
+// --- a yellow board agent: another agent in its place never rules a stream out, but costs a lot, and is named
+{const a=run([[ALL,60]],{...TD,teams:[[0,1,2,3,4],R]}),b=run([[ALL,60]],TD),lo=p=>Math.log(p/(1-p));ok(b.odd.join()==='0'&&b.soft.length===1,'the agent seen in its place is reported');ok(lo(a.p)-lo(b.p)>3,'and it counts: '+(lo(a.p)-lo(b.p)).toFixed(1));
+const Y={...T,teams:[[0,1,2,3,4],R],sure:[[false,false,true,true,true],[false,true,true,true,true]]};r=run([[ob([20,21,2,3,4],[22,11,12,13,14],[0,0]),60]],Y);ok(r.status!=='conflict'&&r.odd.length===3&&r.p<.3,'three such places: not ruled out, but far from likely: '+r.p.toFixed(3));
+const u=ob([0,1,2,3],R,[0,0],{hidden:[1,0]});u.left.push({agent:9,sure:false,score:.7});r=run([[u,60]]);ok(r.soft.length===1&&!r.odd.length,'an unclear reading of the stream is something else')}
+// --- the score: common sense about how fast rounds go by
+{const S=(t,s,dt,sw)=>scoreCheck(t,s,now+dt*1000,sw),shot={t0:now,t0Sure:true,score:[5,3],mid:true},load={t0:now,t0Sure:true};
+for(const [s,dt,sw] of [[[5,3],10],[[5,3],60],[[6,3],80],[[5,4],110],[[7,4],300],[[3,5],20,true],[[3,6],100,true]]){const q=S(shot,s,dt,sw);ok(q.fit===true&&q.weight>2.5,`5-3 on the screenshot, ${s.join('-')} after ${dt} s fits: ${q.weight.toFixed(1)}`)}
+for(const [s,dt,sw] of [[[3,2],60],[[8,5],60],[[3,5],20],[[5,3],20,true],[[5,3],600],[[4,8],300],[[0,0],100]]){const q=S(shot,s,dt,sw);ok(q.fit===false&&q.weight<-2.5,`5-3 on the screenshot, ${s.join('-')} after ${dt} s does not: ${q.weight.toFixed(1)}`)}
+ok(S(shot,[4,3],5).weight>0&&S(shot,[4,3],90).weight<-3,'a stream may lag one round behind for a moment, not longer');
+for(const [s,dt] of [[[0,0],20],[[0,0],100],[[1,0],160],[[1,1],240],[[3,3],600],[[4,2],600]])ok(S(load,s,dt).weight>.5,`loading screen, ${s.join('-')} after ${dt} s fits`);
+for(const [s,dt] of [[[5,3],60],[[0,0],600],[[9,4],600]])ok(S(load,s,dt).weight<-2.5,`loading screen, ${s.join('-')} after ${dt} s does not`);
+const typed=S({...load,t0Sure:'typed'},[5,3],60),exact=S(load,[5,3],60);ok(typed.weight>exact.weight&&typed.weight<-1.9,'typed minutes weigh a little less than the time in the picture: '+typed.weight.toFixed(1));
+const vague=S({...load,t0Sure:false},[5,3],60);ok(vague.weight<0&&vague.weight>-2,'a doubtful time weighs less: '+vague.weight.toFixed(1));
+ok(S({t0:now,t0Sure:true,mid:true},[9,4],60).weight===0,'a mid-game photo without a readable score says nothing about the score');ok(S({t0:null,score:[5,3]},[9,4],60).weight===0&&S(load,null,60).weight===0,'neither does an unknown time or an unread score');
+r=run([[ob(L,R,[3,2]),60]],{...T,...shot});ok(r.status==='match'&&r.scoreFit===false,'never decides: all ten agents still match with another score')}
 // --- what is known about the streamer moves the percentage, never the verdict
 for (const [o, dt] of [[ALL, 60], [ob([0, 1], R, null, { hidden: [3, 0] }), 60], [ob([0, 1, 2, 3], R, [1, 0]), 150], [ob([0], [20], [1, 0]), 150]]) { const t = new Track(); t.add(o, now + dt * 1000); const [a, b, c] = [-2, 0, 1.5].map(x => evaluate(T, t, pop, 7, x)); ok(a.status === b.status && b.status === c.status && a.p <= b.p && b.p <= c.p, 'fit never changes the verdict'); }
 console.log(n,'rule tests passed; p(10 agents)=',run([[ALL,60]]).p.toFixed(3),'p(7 visible)=',run([[ob([0,1],R,null,{hidden:[3,0]}),60]]).p.toFixed(3));

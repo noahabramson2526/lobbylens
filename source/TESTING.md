@@ -1,4 +1,4 @@
-# Test report, versions 1.1 to 1.11, 30 December 2026
+# Test report, versions 1.1 to 1.12, 30 December 2026
 
 "Real" means pictures taken from live Twitch streams that day. "Simulated" means generated or replayed data. "Tuned on" marks tests whose pictures also helped to set thresholds, so they show that nothing broke rather than how well new cases go.
 
@@ -132,13 +132,75 @@ After 5 minutes, wrong streamers on screen (average, worst search) and how often
 | Match time unknown, a stream still shows the match before | Ruled out for good | Looked at again after about two and a half minutes |
 | Marked wrong, then Scan again | Came back as a result | Stays away for this match |
 
+## Added in 1.12: the right pictures, far fewer wrong results
+
+The owner reported wrong previews and many false positives in 1.11. What was found:
+
+- **Previews.** Cards asked Twitch for a separate small picture in one of only 60 sizes. Twitch keeps each size for up to five minutes, so a repeated size brought back an old copy. In a 10-minute recording of 63 live channels 38% of those pictures were older than 20 s, the oldest almost 6 minutes. Of the 3,867 pictures the app judged by, none was old
+- **"Not sure, but not ruled out"**, added in 1.9, showed up to five streams without a minimum percentage, in nearly every search in which nobody was streaming the match
+- **Yellow agents** excused any other agent in their place at little cost, although nine in ten of them are right (307 of 337 in simulated phone photos)
+- **Score and time** hardly counted, and the time inside iPhone screenshots (PNG) was not read
+- **The earlier simulations** always had a streamer in the match and only confirmed agents, so they did not show any of this
+
+### Recorded real streams
+
+Two recordings of 63 live channels, 10 minutes each. The rules were tuned on the first; the table is from the second (46 channels in a match), 1,500 searches per line. Wrong results are counted when nobody streams the match and scaled to 2,800 streams. "Different" counts everybody who was on screen at any time in 5 minutes.
+
+| Board | Wrong on screen after 1 / 2 min, 1.11 | 1.12 | Different wrong ones, 1.11 | 1.12 | Right one shown after 2 min, 1.11 | 1.12 |
+| --- | --- | --- | --- | --- | --- | --- |
+| Screenshot, time known | 0.5 / 0.2 | 0.2 / 0 | 0.7 | 0.2 | 90% | 94% |
+| Screenshot, time unknown | 3.0 / 0.6 | 0.6 / 0.4 | 3.2 | 0.8 | 95% | 93% |
+| Loading screen, 3 yellow, time known | 0.2 / 0 | 0 / 0 | 1.7 | 0 | 100% | 99% |
+| Loading screen, 3 yellow, time unknown | 1.3 / 0.1 | 0 / 0 | 2.5 | 0 | 100% | 100% |
+| 8 agents, time unknown | 3.9 / 1.3 | 1.0 / 0.8 | 6.0 | 1.9 | 94% | 94% |
+| 8 agents, 2 yellow, time unknown | 14.0 / 7.5 | 1.8 / 1.5 | 18.1 | 3.4 | 96% | 89% |
+| 6 agents, time unknown | 10.3 / 6.9 | 3.0 / 2.9 | 13.3 | 5.1 | 94% | 81% |
+
+One in eleven yellow agents was wrong in these searches. The right ones missing from 1.12 are behind the "Show" button unless the stream had left the match. A search of 63 streams stands for one of 2,800 here, so a few more would be behind the button in a real search with six agents.
+
+### Simulation with 2,800 streams
+
+240 searches per version and case, six kinds of boards:
+
+| | 1.11 | 1.12 |
+| --- | --- | --- |
+| Nobody streams the match: wrong ones on screen after 2 min | 0.62 | 0.08 |
+| Different wrong ones in 5 min, average (worst search) | 1.57 (19) | 0.31 (12) |
+| Searches without a single wrong one | 52% | 82% |
+| Somebody does: right one shown after 2 / 5 min | 96% / 100% | 96% / 97%, the rest behind "Show" |
+
+### Real Twitch pictures, live
+
+The app's real scanner in Chrome against about 60 live channels. What one stream showed at that moment (7 to 10 agents, score, time) was the board, as if it were the player's screenshot.
+
+| | Result |
+| --- | --- |
+| 24 boards from fresh screens | The stream itself found 24 of 24 times, on screen after 0.7 to 4.1 s |
+| Others shown | 9, all from the same match: same ten agents, same or mirrored score. No wrong one |
+| Pictures of the results | 1 to 9 s old. In one search 21 old copies came back and were asked for again |
+| 8 more boards whose screen was up to 5 minutes old | Own stream found in 3. What the other 5 streams showed by then was not recorded, so this run was repeated with fresh screens (above) |
+
+These lists are short. With all live channels there are more lookalikes, see the two tables above.
+
+### Pictures on the cards
+
+- Chrome with a stand-in Twitch, also with 30% old copies among its pictures: every picture on a card was byte for byte the one that had been read, none was old, and none stayed after a new search began
+- The same check in the scan tests: a card disappears when another match comes on screen, and somebody who fits again later comes back with a new picture
+- A wrong yellow agent on the board: the right streamer was still found, and the card named the agent to check
+- Time and score of three real iPhone screenshots read, search started with them, right streams at the top
+- WebKit: right streamer found, with its picture
+
+The model for rounds (90 s, give or take 29) was checked against 172 rounds on live streams: after 4 minutes it expects three finished rounds in 50% of cases, the streams showed 51%. Scores were misread in 3 of 2,027 looks.
+
+`npm test`: 99 rule tests, 263 fit tests and 65 scan tests pass. Speed is unchanged: 3,000 streams in 42 s with the stand-in.
+
 ## Reported by the owner
 
 Version 1.1 works on a physical iPhone. Version 1.0 on a physical iPhone with a real Twitch sign-in found three streamers in the owner's match, all correct.
 
 ## Not tested
 
-- Versions 1.9 to 1.11 on a physical iPhone or with a real Twitch sign-in. WebKit on Linux is the same engine family as Safari but not the same build
+- Versions 1.9 to 1.12 on a physical iPhone or with a real Twitch sign-in. WebKit on Linux is the same engine family as Safari but not the same build
 - Battery use
 
 ## Known limits
